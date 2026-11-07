@@ -1,0 +1,36 @@
+name: sky-daily
+
+on:
+  schedule:
+    # 08:30 UTC = 11:30 بتوقيت مكة، كل يوم.
+    # بعد ريست اللعبة في الشتاء (11:00) والصيف (10:00) — مضمون يلقى بيانات اليوم.
+    - cron: "30 8 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish to Telegram + build site
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+          TG_ADMIN: ${{ secrets.TG_ADMIN }}
+        run: python3 sky.py
+
+      - name: Commit site
+        run: |
+          git config user.name "sky-bot"
+          git config user.email "sky-bot@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "لا تغيير في الموقع"
+          else
+            git commit -m "daily update $(date -u +%F)"
+            git push
+          fi
