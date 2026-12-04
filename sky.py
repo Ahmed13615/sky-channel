@@ -25,6 +25,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
 SHARD_URL = "https://9-bit.jp/skygold/23767/"
+EVENTS_URL = "https://9-bit.jp/skygold/017"
 HUB_URL = "https://www.9-bit.jp/skygold/"
 CACHE = BASE / "cache"
 LEX = json.loads((BASE / "lexicon.json").read_text(encoding="utf-8"))
@@ -400,7 +401,7 @@ def translate_quest(jp: str) -> dict:
     m = re.match(r"(.+?)で(.+?)の記憶を呼び起こす$", t)
     if m:
         area, spr = m.group(1), m.group(2)
-        name = spirit_ar(spr)
+        name = spirit_ar(spr) or tr(spr)
         if name:
             return {"emoji": "🧚", "text": f"ذكرى روح {name}", "location": area_ar(area), "matched": True}
         return {"emoji": "🧚", "text": "ذكرى روح في العالم", "location": area_ar(area),
@@ -462,12 +463,153 @@ def translate_quest(jp: str) -> dict:
     m = re.match(r"(.+?)に(.+?)で会いましょう[（(](.+?)[）)]?$", t)
     if m:
         spr, spot, what = m.group(1), m.group(2), m.group(3)
-        name = spirit_ar(spr)
+        name = spirit_ar(spr) or tr(spr) or spr
         sub = ar_of(LEX["tasks_jp"], what, None)
         if name and sub:
             return {"emoji": "🧭", "text": f"{name} — {sub}", "location": area_ar(spot), "matched": True}
 
+    # 11) ما في قاعدة ولا قاموس — ترجمة آلية (Google ← MyMemory)
+    ar = tr(t)
+    if ar:
+        loc = next((v for k, v in LEX["areas"].items() if k and k in t), None)
+        return {"emoji": "🌟", "text": ar, "location": loc, "matched": True, "mt": True}
+
     return {"emoji": "🌟", "text": "مهمة يومية", "location": None, "matched": False, "unknown": t}
+
+
+# ---------- machine translation ----------
+TR_FILE = BASE / "translations.json"
+_tr_mem: dict | None = None
+
+
+def tr_load() -> dict:
+    global _tr_mem
+    if _tr_mem is None:
+        try:
+            _tr_mem = json.loads(TR_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            _tr_mem = {}
+    return _tr_mem
+
+
+def tr_save() -> None:
+    if _tr_mem is not None:
+        TR_FILE.write_text(json.dumps(_tr_mem, ensure_ascii=False, indent=1, sort_keys=True),
+                           encoding="utf-8")
+
+
+def _google_tr(text: str) -> str | None:
+    q = urllib.parse.urlencode({"client": "gtx", "sl": "ja", "tl": "ar", "dt": "t", "q": text})
+    req = urllib.request.Request("https://translate.googleapis.com/translate_a/single?" + q,
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        d = json.loads(r.read().decode())
+    out = "".join(x[0] for x in d[0] if x and x[0]).strip()
+    return out or None
+
+
+def _mymemory_tr(text: str) -> str | None:
+    q = urllib.parse.urlencode({"q": text, "langpair": "ja|ar"})
+    req = urllib.request.Request("https://api.mymemory.translated.net/get?" + q,
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        d = json.loads(r.read().decode())
+    out = ((d.get("responseData") or {}).get("translatedText") or "").strip()
+    return out or None
+
+
+def tr(text: str | None) -> str | None:
+    """ترجمة آلية ياباني→عربي: كاش محلي، بعدها Google، بعدها MyMemory.
+
+    القاموس صار مجرد تسريع للأسماء المعروفة — أي نص جديد يترجم آليًا.
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    c = tr_load()
+    if t in c:
+        return c[t]
+    for fn in (_google_tr, _mymemory_tr):
+        try:
+            out = fn(t)
+        except Exception as e:
+            print("ترجمة آلية فشلت:", fn.__name__, e, file=sys.stderr)
+            continue
+        if out:
+            c[t] = out
+            tr_save()
+            return out
+    return None
+
+
+# ---------- events ----------
+MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+             "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+EV_STATE = BASE / "state" / "events.json"
+
+
+def _jp_date(s: str, default_year: int):
+    m = re.search(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日", s)
+    if not m:
+        return None
+    y = int(m.group(1)) if m.group(1) else default_year
+    return datetime(y, int(m.group(2)), int(m.group(3)), tzinfo=JST)
+
+
+def get_events() -> list[dict]:
+    """الأحداث من صفحة 9-bit مع تواريخها — نختار منها الشغّال اليوم."""
+    out: list[dict] = []
+    try:
+        page = fetch(EVENTS_URL)
+    except Exception as e:
+        print("تعذّر جلب الأحداث:", e, file=sys.stderr)
+        return out
+    for row in re.findall(r"<tr>(.*?)</tr>", page, re.S):
+        a = re.search(r'<a href="(https://9-bit\.jp/skygold/[^"]+)">([^<]+)</a>', row)
+        p = re.search(r'(\d{4}年\d{1,2}月\d{1,2}日[〜～~]\d{1,2}月\d{1,2}日)', row)
+        if not (a and p):
+            continue
+        parts = re.split(r"[〜～~]", p.group(1))
+        st = _jp_date(parts[0], datetime.now(JST).year)
+        en = _jp_date(parts[1], st.year if st else datetime.now(JST).year)
+        if not (st and en):
+            continue
+        if en < st:
+            en = en.replace(year=en.year + 1)
+        out.append({"link": a.group(1), "title_jp": a.group(2).strip(), "start": st, "end": en})
+    return out
+
+
+def active_events(evts: list[dict]) -> list[dict]:
+    now = datetime.now(JST)
+    return [e for e in evts if e["start"] <= now <= e["end"] + timedelta(days=1)]
+
+
+def _ar_date(d) -> str:
+    return f"{d.day} {MONTHS_AR[d.month - 1]}"
+
+
+def build_events_post(evts: list[dict]) -> str:
+    parts = ["🎉 ⫷ أحــــداث سكاي الحاليــة ⫸", LINE, ""]
+    for e in evts:
+        title = ar_of(LEX.get("events", {}), e["title_jp"]) or tr(e["title_jp"]) or e["title_jp"]
+        parts += [f"🎪 {title}",
+                  f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}",
+                  f"🔗 التفاصيل: {e['link']}", ""]
+    parts += [LINE, "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
+    return "\n".join(parts)
+
+
+def load_state(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_state(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 # ---------- time ----------
@@ -540,7 +682,10 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     raw = (s["place_jp"] or "").strip()
     s_realm_jp, _, spot_jp = raw.partition(">")
     s_realm = realm_ar(s_realm_jp.strip()) if spot_jp else realm
-    place = " أو ".join(area_ar(x.strip()) for x in spot_jp.split("または")) if spot_jp else area_ar(raw)
+    def _place(x: str) -> str:
+        return ar_of(LEX["areas"], x) or tr(x) or realm_ar(x)
+
+    place = " أو ".join(_place(x.strip()) for x in spot_jp.split("または")) if spot_jp else _place(raw)
     kind = s["kind_jp"] or ""
     if "赤" in kind:
         color = "أحمر 🔴"
@@ -548,7 +693,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     else:
         color = "أسود ⚫"
         note = "🔻 الشظية السوداء تعطيك شموع عادية فقط."
-    reward = ar_of(LEX["rewards"], s["reward_jp"], s["reward_jp"] or "شموع")
+    reward = ar_of(LEX["rewards"], s["reward_jp"]) or tr(s["reward_jp"]) or "شموع"
     tm = shard_windows(s["times_jp"])
 
     parts += ["🖤⚫ ⫷ الشــــظايا اليــوم ⫸ ⚫🖤", LINE, "",
@@ -781,6 +926,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-images", action="store_true", help="بدون تنزيل صور")
+    ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
     ap.add_argument("--no-site", action="store_true")
     ap.add_argument("--force", action="store_true", help="انشر حتى لو تاريخ المصدر قديم")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
@@ -821,11 +967,16 @@ def main():
     images = (quest_imgs or fallback)[:10]
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
 
+    evs = [] if args.no_events else active_events(get_events())
+    ev_post = build_events_post(evs) if evs else ""
+
     if args.dry_run:
         for p in images:
             print("  صورة:", p, file=sys.stderr)
         if shard_img:
             print("  شظايا:", shard_img, file=sys.stderr)
+        if ev_post:
+            print("\n=== أحداث اليوم ===\n" + ev_post)
         if not args.no_site:
             render_site(post, BASE / "docs", day, missing)
         return
@@ -858,6 +1009,27 @@ def main():
             print("نُشر:", r.get("ok"), r.get("result", {}).get("message_id"), file=sys.stderr)
     else:
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
+
+    # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
+    if evs:
+        keys = [f"{e['link']}|{e['start']:%Y-%m-%d}" for e in evs]
+        state = load_state(EV_STATE)
+        posted = state.get("posted", [])
+        fresh = [k for k in keys if k not in posted]
+        if fresh:
+            if token and channel:
+                if u16(ev_post) <= 4096:
+                    r = tg_send(ev_post, token, channel)
+                    print("نُشرت الأحداث:", r.get("result", {}).get("message_id"), file=sys.stderr)
+                else:
+                    print("نص الأحداث طويل — ما نُشر", file=sys.stderr)
+            state["posted"] = list(dict.fromkeys(posted + keys))
+            save_state(EV_STATE, state)
+        else:
+            print("الأحداث: ما في جديد", file=sys.stderr)
+    if ev_post:
+        (BASE / "docs").mkdir(parents=True, exist_ok=True)
+        (BASE / "docs" / "events.txt").write_text(ev_post, encoding="utf-8")
 
     if token and admin and missing:
         tg_notify("⚠️ مهام بلا ترجمة اليوم: " + " | ".join(missing), token, admin)
