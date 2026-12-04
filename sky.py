@@ -770,7 +770,11 @@ def same_day_jst(start_jp: str | None) -> bool:
     if not m:
         return False
     now = datetime.now(JST)
-    return int(m.group(1)) == now.month and int(m.group(2)) == now.day
+    if (int(m.group(1)), int(m.group(2))) == (now.month, now.day):
+        return True
+    # يوم اللعبة يبدأ 17:00 — قبلها تكون نافذة أمس لسّا هي الصالحة
+    y = now - timedelta(days=1)
+    return now.hour < 17 and (int(m.group(1)), int(m.group(2))) == (y.month, y.day)
 
 
 def main():
