@@ -833,7 +833,9 @@ def main():
     if token and channel:
         if images:
             head, tail = split_for_caption(post)
-            r = tg_send_media_group(images, head, token, channel)
+            # النص قصير؟ خريطة الشظايا تنضم لنفس الألبوم
+            album = images if tail else (images + [shard_img] if shard_img else images)
+            r = tg_send_media_group(album[:10], head, token, channel)
             ids = [m["message_id"] for m in r.get("result", [])] if r.get("ok") else []
             print("نُشر (ألبوم):", ids, file=sys.stderr)
             if tail:
