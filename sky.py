@@ -827,7 +827,7 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>مهام سكاي اليوم — العربي سكاي</title>
-<meta name="description" content="مهام وشظايا Sky: Children of the Light اليومية بالعربية — تتحدّث تلقائياً كل يوم الساعة ١١ صباحاً بتوقيت مكة.">
+<meta name="description" content="مهام وشظايا Sky: Children of the Light اليومية بالعربية — تتحدّث تلقائياً كل يوم الساعة ١١:٣٠ صباحاً بتوقيت مكة.">
 <style>
   :root { --bg:#0d0f14; --card:#151923; --line:#252b3a; --txt:#e8ecf4; --dim:#8b95ab; --gold:#f3c969; }
   * { box-sizing: border-box; }
@@ -860,7 +860,7 @@ PAGE = """<!doctype html>
 <div class="wrap">
   <header>
     <h1>مهام <span>سكاي</span> اليوم</h1>
-    <div class="sub">__DATE__ · تتحدّث تلقائياً كل يوم الساعة ١١:٠٠ بتوقيت مكة</div>
+    <div class="sub">__DATE__ · تتحدّث تلقائياً كل يوم الساعة ١١:٣٠ بتوقيت مكة</div>
   </header>
 
   <div class="card"><pre id="post">__POST__</pre></div>
@@ -869,6 +869,9 @@ PAGE = """<!doctype html>
     <button class="primary" onclick="cp()">انسخ المنشور</button>
     <a class="btn" href="https://t.me/S_k_y_g" target="_blank" rel="noopener">القناة على تلجرام</a>
   </div>
+
+  <h2>أحداث سكاي الحالية</h2>
+  <div class="card"><pre>__EVENTS__</pre></div>
 
   <h2>أرشيف الأيام</h2>
   <ul>__ARCHIVE__</ul>
@@ -900,8 +903,12 @@ def render_site(post: str, docs: Path, day: str, missing: list[str]):
         f'    <li><a href="archive/{f}.txt">{f}</a></li>' for f in files[:30]
     ) or "    <li><a>لا يوجد أرشيف بعد</a></li>"
 
+    ev_file = docs / "events.txt"
+    ev_text = ev_file.read_text(encoding="utf-8") if ev_file.exists() else "لا توجد أحداث حالياً."
+
     page = (PAGE.replace("__POST__", html.escape(post))
                 .replace("__DATE__", day)
+                .replace("__EVENTS__", html.escape(ev_text))
                 .replace("__ARCHIVE__", items))
     (docs / "index.html").write_text(page, encoding="utf-8")
     (docs / "latest.txt").write_text(post, encoding="utf-8")
@@ -969,6 +976,9 @@ def main():
 
     evs = [] if args.no_events else active_events(get_events())
     ev_post = build_events_post(evs) if evs else ""
+    if ev_post:
+        (BASE / "docs").mkdir(parents=True, exist_ok=True)
+        (BASE / "docs" / "events.txt").write_text(ev_post, encoding="utf-8")
 
     if args.dry_run:
         for p in images:
@@ -1027,10 +1037,6 @@ def main():
             save_state(EV_STATE, state)
         else:
             print("الأحداث: ما في جديد", file=sys.stderr)
-    if ev_post:
-        (BASE / "docs").mkdir(parents=True, exist_ok=True)
-        (BASE / "docs" / "events.txt").write_text(ev_post, encoding="utf-8")
-
     if token and admin and missing:
         tg_notify("⚠️ مهام بلا ترجمة اليوم: " + " | ".join(missing), token, admin)
 
