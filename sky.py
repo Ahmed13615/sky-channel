@@ -547,6 +547,7 @@ def tr(text: str | None) -> str | None:
 MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
              "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
 EV_STATE = BASE / "state" / "events.json"
+PUB_STATE = BASE / "state" / "published.json"
 
 
 def _jp_date(s: str, default_year: int):
@@ -1122,7 +1123,16 @@ def main():
     if missing:
         print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
 
-    quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
+    # منشور اليوم ينشر مرة وحدة بس — كرونات الاحتياط ما تعيد النشر
+    today_key = datetime.now(MECCA).strftime("%Y-%m-%d")
+    already = (not args.force) and load_state(PUB_STATE).get("day") == today_key
+    if already and not args.dry_run:
+        print("منشور اليوم منشور مسبقاً — ما نعيد", file=sys.stderr)
+
+    if already and not args.dry_run:
+        quest_imgs, shard_img = [], None
+    else:
+        quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
     fallback = sorted(str(p) for p in Path(os.environ.get("TG_IMAGES", "").strip() or ".").glob("*.jpg")) \
         if os.environ.get("TG_IMAGES", "").strip() else []
     images = (quest_imgs or fallback)[:10]
@@ -1149,7 +1159,9 @@ def main():
             render_site(post, BASE / "docs", day, missing)
         return
 
-    if token and channel:
+    if already and not args.dry_run:
+        pass  # منشور اليوم موجود — نكمل للأحداث والأخبار
+    elif token and channel:
         if images:
             head, tail = split_for_caption(post)
             # النص قصير؟ خريطة الشظايا تنضم لنفس الألبوم
@@ -1177,6 +1189,9 @@ def main():
             print("نُشر:", r.get("ok"), r.get("result", {}).get("message_id"), file=sys.stderr)
     else:
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
+
+    if token and channel and not already:
+        save_state(PUB_STATE, {"day": today_key})
 
     # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
     if evs:
