@@ -314,6 +314,7 @@ def shard_map_url(page: str, place_jp: str | None) -> str | None:
 
 def download(url: str, dest: Path) -> Path | None:
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
             dest.write_bytes(r.read())
@@ -612,6 +613,142 @@ def save_state(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+# ---------- news ----------
+NEWS_STATE = BASE / "state" / "news.json"
+NEWS_SITEMAPS = (
+    "https://9-bit.jp/skygold/post-sitemap.xml",
+    "https://9-bit.jp/skygold/post-sitemap2.xml",
+)
+# صفحات يومية تتغيّر كل يوم بنفس الرابط، وصفحة فهرس الأحداث — مو أخبار
+NEWS_SKIP = ("今日", "デイリー", "日替わり", "毎日")
+NEWS_SKIP_URLS = ("https://9-bit.jp/skygold/017",)
+NEWS_WINDOW = 21  # أيام: نلحق المقال بس إذا تأخّر التشغيل أسبوع
+# اسم اللعبة بالياباني — المترجم الآلي يترجمه غلط، فما ينترجم أصلاً
+GAME_JP = re.compile(r"【?星を紡ぐ子どもたち】?")
+
+
+def _news_jp(t: str) -> str:
+    return re.sub(r"\s{2,}", " ", GAME_JP.sub("", t or "")).strip(" -|/")
+
+
+def sitemap_entries() -> list[dict]:
+    """كل مقالات الموقع من خرائط الموقع، مرتّبة من الأحدث."""
+    out, seen = [], set()
+    for sm in NEWS_SITEMAPS:
+        try:
+            page = fetch(sm)
+        except Exception as e:
+            print("تعذّر جلب خريطة المقالات:", e, file=sys.stderr)
+            continue
+        for b in re.findall(r"<url>(.*?)</url>", page, re.S):
+            loc = re.search(r"<loc>(.*?)</loc>", b)
+            lm = re.search(r"<lastmod>(.*?)</lastmod>", b)
+            if not loc:
+                continue
+            u = loc.group(1).strip()
+            if u in seen:
+                continue
+            seen.add(u)
+            out.append({"url": u, "lastmod": lm.group(1) if lm else ""})
+    out.sort(key=lambda x: x["lastmod"], reverse=True)
+    return out
+
+
+def page_meta(url: str) -> dict | None:
+    """عنوان المقال ووصفه وصورته من الصفحة نفسها."""
+    try:
+        page = fetch(url)
+    except Exception as e:
+        print("تعذّر جلب المقال:", url, e, file=sys.stderr)
+        return None
+
+    def meta(prop: str) -> str:
+        m = (re.search(rf'<meta property="{prop}" content="([^"]*)"', page)
+             or re.search(rf'<meta name="{prop}" content="([^"]*)"', page))
+        return html.unescape(m.group(1)).strip() if m else ""
+
+    title = meta("og:title") or meta("twitter:title")
+    if not title:
+        m = re.search(r"<title>(.*?)</title>", page, re.S)
+        title = re.sub(r"\s*\|\s*Sky.*$", "", m.group(1).strip()) if m else ""
+    title = re.sub(r"^【Sky】", "", title).strip()
+    return {"url": url, "title_jp": _news_jp(title),
+            "desc_jp": _news_jp(meta("og:description") or meta("description")),
+            "img": meta("og:image")}
+
+
+def get_news(limit: int = 3) -> list[dict]:
+    """الأخبار والشروحات الجديدة — أول تشغيل يسجّل الموجود بلا نشر."""
+    state = load_state(NEWS_STATE)
+    entries = sitemap_entries()
+    if not entries:
+        return []
+    if not state.get("seen"):
+        state["seen"] = [e["url"] for e in entries]
+        state.setdefault("items", [])
+        save_state(NEWS_STATE, state)
+        print(f"الأخبار: أول تشغيل — سجّلت {len(state['seen'])} مقال بلا نشر", file=sys.stderr)
+        return []
+
+    known = set(state["seen"])
+    skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
+    out: list[dict] = []
+    for e in entries:
+        if len(out) >= limit:
+            break
+        u = e["url"]
+        if u in known or u.rstrip("/") in skip_urls:
+            continue
+        if e["lastmod"]:
+            try:
+                if datetime.fromisoformat(e["lastmod"]) < cutoff:
+                    continue
+            except ValueError:
+                pass
+        m = page_meta(u)
+        if not m or not m["title_jp"]:
+            continue
+        if any(k in m["title_jp"] for k in NEWS_SKIP):
+            continue
+        m["title"] = tr(m["title_jp"]) or m["title_jp"]
+        m["desc"] = (tr(m["desc_jp"][:500]) or "").strip() if m["desc_jp"] else ""
+        # شيل جملة «ارجع لهذه الصفحة» — حشو ما يفيد القارئ
+        for boiler in ("يرجى الرجوع إلى هذه الصفحة", "يرجى الرجوع إلى هذا إذا",
+                       "يرجى الرجوع إلى هذه", "يرجى الاطلاع على هذه"):
+            if boiler in m["desc"]:
+                m["desc"] = m["desc"].split(boiler)[0].strip(" .،")
+        if len(m["desc"]) > 400:
+            m["desc"] = m["desc"][:400].rsplit(" ", 1)[0] + "…"
+        m["ts"] = e["lastmod"]
+        out.append(m)
+    return out
+
+
+def build_news_post(n: dict) -> str:
+    parts = ["📰 ⫷ خبـر وشـرح جديـد ⫸", LINE, "", f"**{n['title']}**", ""]
+    if n.get("desc"):
+        parts += [n["desc"], ""]
+    parts += [f"🔗 التفاصيل: {n['url']}"]
+    return "\n".join(parts)
+
+
+def note_news(items: list[dict]) -> None:
+    """يسجّل الأخبار المنشورة للموقع (آخر ٣٠)."""
+    state = load_state(NEWS_STATE)
+    state["seen"] = list(dict.fromkeys(state.get("seen", []) + [i["url"] for i in items]))
+    have = state.get("items", [])
+    have = [x for x in have if x.get("url") not in {i["url"] for i in items}]
+    have = [{"url": i["url"], "title": i["title"], "desc": i.get("desc", ""), "ts": i.get("ts", "")}
+            for i in items] + have
+    state["items"] = have[:30]
+    save_state(NEWS_STATE, state)
+    (BASE / "docs").mkdir(parents=True, exist_ok=True)
+    (BASE / "docs" / "news.txt").write_text(
+        "\n\n".join(build_news_post(x) for x in state["items"][:6]) or "لا توجد أخبار جديدة.",
+        encoding="utf-8")
+
+
 # ---------- time ----------
 def jst_to_mecca(hhmm: str) -> str:
     m = re.search(r"(\d{1,2}):(\d{2})", hhmm)
@@ -873,6 +1010,9 @@ PAGE = """<!doctype html>
   <h2>أحداث سكاي الحالية</h2>
   <div class="card"><pre>__EVENTS__</pre></div>
 
+  <h2>آخر الأخبار والشروحات</h2>
+  <div class="card"><pre>__NEWS__</pre></div>
+
   <h2>أرشيف الأيام</h2>
   <ul>__ARCHIVE__</ul>
 
@@ -905,10 +1045,13 @@ def render_site(post: str, docs: Path, day: str, missing: list[str]):
 
     ev_file = docs / "events.txt"
     ev_text = ev_file.read_text(encoding="utf-8") if ev_file.exists() else "لا توجد أحداث حالياً."
+    news_file = docs / "news.txt"
+    news_text = news_file.read_text(encoding="utf-8") if news_file.exists() else "لا توجد أخبار جديدة."
 
     page = (PAGE.replace("__POST__", html.escape(post))
                 .replace("__DATE__", day)
                 .replace("__EVENTS__", html.escape(ev_text))
+                .replace("__NEWS__", html.escape(news_text))
                 .replace("__ARCHIVE__", items))
     (docs / "index.html").write_text(page, encoding="utf-8")
     (docs / "latest.txt").write_text(post, encoding="utf-8")
@@ -934,6 +1077,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-images", action="store_true", help="بدون تنزيل صور")
     ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
+    ap.add_argument("--no-news", action="store_true", help="بدون نشر الأخبار والشروحات")
     ap.add_argument("--no-site", action="store_true")
     ap.add_argument("--force", action="store_true", help="انشر حتى لو تاريخ المصدر قديم")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
@@ -980,6 +1124,8 @@ def main():
         (BASE / "docs").mkdir(parents=True, exist_ok=True)
         (BASE / "docs" / "events.txt").write_text(ev_post, encoding="utf-8")
 
+    news = [] if args.no_news else get_news()
+
     if args.dry_run:
         for p in images:
             print("  صورة:", p, file=sys.stderr)
@@ -987,6 +1133,8 @@ def main():
             print("  شظايا:", shard_img, file=sys.stderr)
         if ev_post:
             print("\n=== أحداث اليوم ===\n" + ev_post)
+        for n in news:
+            print("\n=== خبر جديد ===\n" + build_news_post(n))
         if not args.no_site:
             render_site(post, BASE / "docs", day, missing)
         return
@@ -1037,6 +1185,36 @@ def main():
             save_state(EV_STATE, state)
         else:
             print("الأحداث: ما في جديد", file=sys.stderr)
+
+    # الأخبار والشروحات: منشور لكل مقال جديد — مرة وحدة، بصورة المقال نفسها
+    if news:
+        sent: list[dict] = []
+        for n in news:
+            text = build_news_post(n)
+            img = None
+            if n.get("img"):
+                slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
+                img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
+            if not (token and channel):
+                sent.append(n)
+                continue
+            if img and u16(text) <= CAPTION_MAX:
+                r = tg_send_photo(str(img), text, token, channel)
+            elif img:
+                r = tg_send(text, token, channel)
+                tg_send_photo(str(img), "", token, channel)
+            else:
+                r = tg_send(text, token, channel)
+            ok = r.get("ok")
+            print("نُشر خبر:", n["url"], ok,
+                  r.get("result", {}).get("message_id"), file=sys.stderr)
+            if ok:
+                sent.append(n)
+        if sent:
+            note_news(sent)
+    else:
+        print("الأخبار: ما في جديد", file=sys.stderr)
+
     if token and admin and missing:
         tg_notify("⚠️ مهام بلا ترجمة اليوم: " + " | ".join(missing), token, admin)
 
