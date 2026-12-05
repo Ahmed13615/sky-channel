@@ -595,8 +595,7 @@ def build_events_post(evts: list[dict]) -> str:
     for e in evts:
         title = ar_of(LEX.get("events", {}), e["title_jp"]) or tr(e["title_jp"]) or e["title_jp"]
         parts += [f"🎪 {title}",
-                  f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}",
-                  f"🔗 التفاصيل: {e['link']}", ""]
+                  f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}", ""]
     parts += [LINE, "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
     return "\n".join(parts)
 
@@ -672,9 +671,13 @@ def page_meta(url: str) -> dict | None:
         m = re.search(r"<title>(.*?)</title>", page, re.S)
         title = re.sub(r"\s*\|\s*Sky.*$", "", m.group(1).strip()) if m else ""
     title = re.sub(r"^【Sky】", "", title).strip()
+    img = meta("og:image")
+    # og:image أحياناً شعار الموقع القديم — بداله أكبر صورة داخل المقال
+    if not img or re.search(r"/(?:top\d+|logo|common)", img):
+        img = _hero(page) or ""
     return {"url": url, "title_jp": _news_jp(title),
             "desc_jp": _news_jp(meta("og:description") or meta("description")),
-            "img": meta("og:image")}
+            "img": img}
 
 
 def get_news(limit: int = 3) -> list[dict]:
@@ -694,6 +697,7 @@ def get_news(limit: int = 3) -> list[dict]:
     skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
     out: list[dict] = []
+    skipped: list[str] = []
     for e in entries:
         if len(out) >= limit:
             break
@@ -710,6 +714,10 @@ def get_news(limit: int = 3) -> list[dict]:
         if not m or not m["title_jp"]:
             continue
         if any(k in m["title_jp"] for k in NEWS_SKIP):
+            skipped.append(u)
+            continue
+        if not m["img"]:
+            skipped.append(u)  # بلا صورة يعني بلا منشور
             continue
         m["title"] = tr(m["title_jp"]) or m["title_jp"]
         m["desc"] = (tr(m["desc_jp"][:500]) or "").strip() if m["desc_jp"] else ""
@@ -722,15 +730,17 @@ def get_news(limit: int = 3) -> list[dict]:
             m["desc"] = m["desc"][:400].rsplit(" ", 1)[0] + "…"
         m["ts"] = e["lastmod"]
         out.append(m)
+    if skipped:
+        state["seen"] = list(dict.fromkeys(state.get("seen", []) + skipped))
+        save_state(NEWS_STATE, state)
     return out
 
 
 def build_news_post(n: dict) -> str:
     parts = ["📰 ⫷ خبـر وشـرح جديـد ⫸", LINE, "", f"**{n['title']}**", ""]
     if n.get("desc"):
-        parts += [n["desc"], ""]
-    parts += [f"🔗 التفاصيل: {n['url']}"]
-    return "\n".join(parts)
+        parts += [n["desc"]]
+    return "\n".join(parts).strip()
 
 
 def note_news(items: list[dict]) -> None:
@@ -1190,21 +1200,22 @@ def main():
     if news:
         sent: list[dict] = []
         for n in news:
-            text = build_news_post(n)
             img = None
             if n.get("img"):
                 slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
                 img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
+            if not img:
+                print("خبر بلا صورة — ما نُشر:", n["url"], file=sys.stderr)
+                continue
+            text = build_news_post(n)
             if not (token and channel):
                 sent.append(n)
                 continue
-            if img and u16(text) <= CAPTION_MAX:
+            if u16(text) <= CAPTION_MAX:
                 r = tg_send_photo(str(img), text, token, channel)
-            elif img:
-                r = tg_send(text, token, channel)
-                tg_send_photo(str(img), "", token, channel)
             else:
                 r = tg_send(text, token, channel)
+                tg_send_photo(str(img), "", token, channel)
             ok = r.get("ok")
             print("نُشر خبر:", n["url"], ok,
                   r.get("result", {}).get("message_id"), file=sys.stderr)
