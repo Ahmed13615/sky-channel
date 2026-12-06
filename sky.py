@@ -1129,7 +1129,15 @@ def main():
     if already and not args.dry_run:
         print("منشور اليوم منشور مسبقاً — ما نعيد", file=sys.stderr)
 
-    if already and not args.dry_run:
+    # قبل ريست اللعبة (11:00 بغداد = 17:00 اليابان) بيانات اليوم الجديد ما نزلت بعد،
+    # فالمنشور يطلع مهام أمس. تشغيل متأخر جداً بعد منتصف الليل ما ينشر ويحجز اليوم.
+    pre_reset = datetime.now(MECCA).hour < 11 and not args.force and not args.date
+    if pre_reset and not args.dry_run:
+        print("قبل ريست اللعبة (11:00 بغداد) — ما ينشر منشور اليوم، ننتظر التشغيل الجاي",
+              file=sys.stderr)
+    skip_post = already or pre_reset
+
+    if skip_post and not args.dry_run:
         quest_imgs, shard_img = [], None
     else:
         quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
@@ -1159,7 +1167,7 @@ def main():
             render_site(post, BASE / "docs", day, missing)
         return
 
-    if already and not args.dry_run:
+    if skip_post:
         pass  # منشور اليوم موجود — نكمل للأحداث والأخبار
     elif token and channel:
         if images:
@@ -1190,7 +1198,7 @@ def main():
     else:
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
 
-    if token and channel and not already:
+    if token and channel and not skip_post:
         save_state(PUB_STATE, {"day": today_key})
 
     # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
