@@ -1167,6 +1167,7 @@ def main():
             render_site(post, BASE / "docs", day, missing)
         return
 
+    publish_ok = False
     if skip_post:
         pass  # منشور اليوم موجود — نكمل للأحداث والأخبار
     elif token and channel:
@@ -1174,32 +1175,51 @@ def main():
             head, tail = split_for_caption(post)
             # النص قصير؟ خريطة الشظايا تنضم لنفس الألبوم
             album = images if tail else (images + [shard_img] if shard_img else images)
-            r = tg_send_media_group(album[:10], head, token, channel)
+            album = album[:10]
+            r = tg_send_media_group(album, head, token, channel)
             ids = [m["message_id"] for m in r.get("result", [])] if r.get("ok") else []
-            print("نُشر (ألبوم):", ids, file=sys.stderr)
-            if tail:
+            publish_ok = bool(r.get("ok")) and len(ids) == len(album)
+            print("نُشر (ألبوم):", ids, "ok=", publish_ok, file=sys.stderr)
+            if publish_ok and tail:
                 if shard_img and u16(tail) <= CAPTION_MAX:
                     r2 = tg_send_photo(shard_img, tail, token, channel)
+                    publish_ok = bool(r2.get("ok"))
                     print("نُشر (الشظايا بصورة):",
-                          r2.get("result", {}).get("message_id"), file=sys.stderr)
+                          r2.get("result", {}).get("message_id"), "ok=", publish_ok,
+                          file=sys.stderr)
                 else:
                     r2 = tg_send(tail, token, channel)
+                    publish_ok = bool(r2.get("ok"))
                     print("نُشر (تكملة الشظايا):",
-                          r2.get("result", {}).get("message_id"), file=sys.stderr)
-                    if shard_img:
-                        tg_send_photo(shard_img, "", token, channel)
+                          r2.get("result", {}).get("message_id"), "ok=", publish_ok,
+                          file=sys.stderr)
+                    if publish_ok and shard_img:
+                        r3 = tg_send_photo(shard_img, "", token, channel)
+                        publish_ok = bool(r3.get("ok"))
         elif shard_img:
             r = tg_send(post, token, channel)
-            print("نُشر:", r.get("ok"), r.get("result", {}).get("message_id"), file=sys.stderr)
-            tg_send_photo(shard_img, "", token, channel)
+            publish_ok = bool(r.get("ok"))
+            print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
+            if publish_ok:
+                r2 = tg_send_photo(shard_img, "", token, channel)
+                publish_ok = bool(r2.get("ok"))
         else:
             r = tg_send(post, token, channel)
-            print("نُشر:", r.get("ok"), r.get("result", {}).get("message_id"), file=sys.stderr)
+            publish_ok = bool(r.get("ok"))
+            print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
     else:
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
 
     if token and channel and not skip_post:
-        save_state(PUB_STATE, {"day": today_key})
+        if publish_ok:
+            save_state(PUB_STATE, {"day": today_key})
+            print("تم تأكيد نشر منشور اليوم وحفظ الحالة", file=sys.stderr)
+        else:
+            msg = "⚠️ فشل تأكيد نشر مهام اليوم في تيليجرام؛ لم تُحفظ حالة النشر وستُعاد المحاولة في التشغيل القادم."
+            print(msg, file=sys.stderr)
+            if admin:
+                tg_notify(msg, token, admin)
+            sys.exit(1)
 
     # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
     if evs:
