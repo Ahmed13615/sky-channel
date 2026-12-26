@@ -28,7 +28,6 @@ SHARD_URL = "https://9-bit.jp/skygold/23767/"
 EVENTS_URL = "https://9-bit.jp/skygold/017"
 HUB_URL = "https://www.9-bit.jp/skygold/"
 CACHE = BASE / "cache"
-LEX = json.loads((BASE / "lexicon.json").read_text(encoding="utf-8"))
 
 JST = timezone(timedelta(hours=9))
 MECCA = timezone(timedelta(hours=3))
@@ -365,140 +364,25 @@ def gather_images(q: dict, s: dict) -> tuple[list[str], str | None]:
 
 
 # ---------- translate ----------
-def ar_of(mapping: dict, key: str | None, default=None):
-    if not key:
-        return default
-    key = key.strip()
-    if key in mapping:
-        return mapping[key]
-    for k, v in mapping.items():
-        if k and k in key:
-            return v
-    return default
-
-
 def realm_ar(jp: str | None) -> str:
-    return ar_of(LEX["realms"], jp, "عالم سكاي")
+    return tr(jp) or "عالم سكاي"
 
 
 def area_ar(jp: str | None) -> str:
-    return ar_of(LEX["areas"], jp) or realm_ar(jp)
-
-
-def spirit_ar(jp: str) -> str | None:
-    return ar_of(LEX["spirits"], jp)
+    return tr(jp) or realm_ar(jp)
 
 
 def translate_quest(jp: str) -> dict:
-    """يرجّع {emoji, text, location|None, matched:bool}"""
-    t = jp.strip()
-
-    # 1) قاموس مطابقة كامل
-    if t in LEX["quests"]:
-        q = LEX["quests"][t]
-        return {"emoji": q["e"], "text": q["ar"], "location": q.get("loc"), "matched": True}
-
-    # 2) ذكرى روح: "{المنطقة}で{الروح}の記憶を呼び起こす"
-    m = re.match(r"(.+?)で(.+?)の記憶を呼び起こす$", t)
-    if m:
-        area, spr = m.group(1), m.group(2)
-        name = spirit_ar(spr) or tr(spr)
-        if name:
-            return {"emoji": "🧚", "text": f"ذكرى روح {name}", "location": area_ar(area), "matched": True}
-        return {"emoji": "🧚", "text": "ذكرى روح في العالم", "location": area_ar(area),
-                "matched": False, "unknown": spr}
-
-    # 3) الضوء المتجول: "{المنطقة}の{المكان}で彷徨う光をつかまえる"
-    m = re.match(r"(.+?)の(.+?)で彷徨う光をつかまえる$", t)
-    if m:
-        realm, spot = m.group(1), m.group(2)
-        return {"emoji": "✨", "text": f"الإمساك بالضوء المتجول — {area_ar(spot)}",
-                "location": realm_ar(realm), "matched": True}
-    m = re.match(r"(.+?)で彷徨う光をつかまえる$", t)
-    if m:
-        return {"emoji": "✨", "text": "الإمساك بالضوء المتجول",
-                "location": area_ar(m.group(1)), "matched": True}
-
-    # 4) تأمل: "{المنطقة}の{المكان}で瞑想する"
-    m = re.match(r"(.+?)の(.+?)で瞑想する$", t)
-    if m:
-        realm, spot = m.group(1), m.group(2)
-        return {"emoji": "🧘", "text": f"التأمل في {area_ar(spot)}",
-                "location": realm_ar(realm), "matched": True}
-    m = re.match(r"(.+?)で瞑想する$", t)
-    if m:
-        return {"emoji": "🧘", "text": "التأمل", "location": area_ar(m.group(1)), "matched": True}
-
-    # 5) ضوء ملوّن: "{لون}色の灯りを集める"
-    m = re.match(r"(.+?)色の灯りを集める$", t)
-    if m:
-        col = ar_of(LEX["colors"], m.group(1), m.group(1))
-        return {"emoji": "🔆", "text": f"جمع الضوء {col}", "location": None, "matched": True}
-
-    # 6) شمعة قوس قزح: "{المنطقة}で虹のキャンドルを見つける"
-    m = re.match(r"(.+?)で虹のキャンドルを見つける$", t)
-    if m:
-        return {"emoji": "🌈", "text": "العثور على شمعة قوس قزح",
-                "location": area_ar(m.group(1)), "matched": True}
-
-    # 7) مشاهدة قوس قزح: "{المكان}を訪れしばしの間虹を眺める"
-    m = re.match(r"(.+?)を訪れしばしの間虹を眺める$", t)
-    if m:
-        return {"emoji": "🌈", "text": "مشاهدة قوس قزح",
-                "location": area_ar(m.group(1)), "matched": True}
-
-    # 8) الشجرة الصغيرة: "{المكان}を訪れしばしの間若木を愛でる"
-    m = re.match(r"(.+?)を訪れしばしの間若木を愛でる$", t)
-    if m:
-        return {"emoji": "🌱", "text": "زيارة الشجرة الصغيرة",
-                "location": area_ar(m.group(1)), "matched": True}
-
-    # 9) "روح تبحث عن شيء"
-    m = re.match(r"(.+?)を探す精霊を手伝いましょう$", t)
-    if m:
-        thing = ar_of(LEX["things"], m.group(1), m.group(1))
-        return {"emoji": "🔎", "text": f"مساعدة روح يبحث عن {thing}",
-                "location": None, "matched": True}
-
-    # 10) "{الروح}に{المكان}で会いましょう" — مواقع الأرواح المفصّلة
-    m = re.match(r"(.+?)に(.+?)で会いましょう[（(](.+?)[）)]?$", t)
-    if m:
-        spr, spot, what = m.group(1), m.group(2), m.group(3)
-        name = spirit_ar(spr) or tr(spr) or spr
-        sub = ar_of(LEX["tasks_jp"], what, None)
-        if name and sub:
-            return {"emoji": "🧭", "text": f"{name} — {sub}", "location": area_ar(spot), "matched": True}
-
-    # 11) ما في قاعدة ولا قاموس — ترجمة آلية (Google ← MyMemory)
+    """ترجمة المهمة مباشرة عبر Google Translate دون قاموس."""
+    t = (jp or "").strip()
     ar = tr(t)
     if ar:
-        loc = next((v for k, v in LEX["areas"].items() if k and k in t), None)
-        return {"emoji": "🌟", "text": ar, "location": loc, "matched": True, "mt": True}
-
-    return {"emoji": "🌟", "text": "مهمة يومية", "location": None, "matched": False, "unknown": t}
+        return {"emoji": "🌟", "text": ar, "location": None, "matched": True, "mt": True}
+    return {"emoji": "🌟", "text": "تعذّرت ترجمة المهمة", "location": None,
+            "matched": False, "unknown": t}
 
 
 # ---------- machine translation ----------
-TR_FILE = BASE / "translations.json"
-_tr_mem: dict | None = None
-
-
-def tr_load() -> dict:
-    global _tr_mem
-    if _tr_mem is None:
-        try:
-            _tr_mem = json.loads(TR_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            _tr_mem = {}
-    return _tr_mem
-
-
-def tr_save() -> None:
-    if _tr_mem is not None:
-        TR_FILE.write_text(json.dumps(_tr_mem, ensure_ascii=False, indent=1, sort_keys=True),
-                           encoding="utf-8")
-
-
 def _google_tr(text: str) -> str | None:
     q = urllib.parse.urlencode({"client": "gtx", "sl": "ja", "tl": "ar", "dt": "t", "q": text})
     req = urllib.request.Request("https://translate.googleapis.com/translate_a/single?" + q,
@@ -509,38 +393,16 @@ def _google_tr(text: str) -> str | None:
     return out or None
 
 
-def _mymemory_tr(text: str) -> str | None:
-    q = urllib.parse.urlencode({"q": text, "langpair": "ja|ar"})
-    req = urllib.request.Request("https://api.mymemory.translated.net/get?" + q,
-                                 headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        d = json.loads(r.read().decode())
-    out = ((d.get("responseData") or {}).get("translatedText") or "").strip()
-    return out or None
-
-
 def tr(text: str | None) -> str | None:
-    """ترجمة آلية ياباني→عربي: كاش محلي، بعدها Google، بعدها MyMemory.
-
-    القاموس صار مجرد تسريع للأسماء المعروفة — أي نص جديد يترجم آليًا.
-    """
+    """ترجمة ياباني إلى عربي مباشرة من Google Translate دون قاموس أو ذاكرة ترجمة."""
     t = (text or "").strip()
     if not t:
         return None
-    c = tr_load()
-    if t in c:
-        return c[t]
-    for fn in (_google_tr, _mymemory_tr):
-        try:
-            out = fn(t)
-        except Exception as e:
-            print("ترجمة آلية فشلت:", fn.__name__, e, file=sys.stderr)
-            continue
-        if out:
-            c[t] = out
-            tr_save()
-            return out
-    return None
+    try:
+        return _google_tr(t)
+    except Exception as e:
+        print("ترجمة Google فشلت:", e, file=sys.stderr)
+        return None
 
 
 # ---------- events ----------
@@ -594,7 +456,7 @@ def _ar_date(d) -> str:
 def build_events_post(evts: list[dict]) -> str:
     parts = ["🎉 ⫷ أحــــداث سكاي الحاليــة ⫸", LINE, ""]
     for e in evts:
-        title = ar_of(LEX.get("events", {}), e["title_jp"]) or tr(e["title_jp"]) or e["title_jp"]
+        title = tr(e["title_jp"]) or e["title_jp"]
         parts += [f"🎪 {title}",
                   f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}", ""]
     parts += [LINE, "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
@@ -827,7 +689,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     s_realm_jp, _, spot_jp = raw.partition(">")
     s_realm = realm_ar(s_realm_jp.strip()) if spot_jp else realm
     def _place(x: str) -> str:
-        return ar_of(LEX["areas"], x) or tr(x) or realm_ar(x)
+        return tr(x) or realm_ar(x)
 
     place = " أو ".join(_place(x.strip()) for x in spot_jp.split("または")) if spot_jp else _place(raw)
     kind = s["kind_jp"] or ""
@@ -837,7 +699,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     else:
         color = "أسود ⚫"
         note = "🔻 الشظية السوداء تعطيك شموع عادية فقط."
-    reward = ar_of(LEX["rewards"], s["reward_jp"]) or tr(s["reward_jp"]) or "شموع"
+    reward = tr(s["reward_jp"]) or "شموع"
     tm = shard_windows(s["times_jp"])
 
     parts += ["🖤⚫ ⫷ الشــــظايا اليــوم ⫸ ⚫🖤", LINE, "",
