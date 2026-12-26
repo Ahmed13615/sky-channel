@@ -6,11 +6,10 @@
 
 ## الملفات
 
-- `sky.py` — يقرأ المصدر، يترجم، يركّب المنشور، ينشر، ويبني الموقع.
+- `sky.py` — يقرأ المصادر، يترجم، يركّب المنشورات وينشرها في تيليجرام.
 - `lexicon.json` — قاموس الترجمة اليابانية → العربية (الأرواح، الأماكن، الألوان، أنواع المهام).
 - `.github/workflows/daily.yml` — المؤقّت: ست محاولات بين 08:30 و14:50 UTC، أول وحدة
   تنشر والباقي يتخطى (state/published.json).
-- `docs/` — الموقع (index.html + archive/).
 
 ## التثبيت — مرة واحدة
 
@@ -27,7 +26,7 @@
 **3) حساب GitHub ومستودع**
 
 أنشئ حساب على github.com (مجاني) → New repository → اسمه `sky-channel` →
-Public (لازم public باش يشتغل الموقع مجاناً).
+Public أو Private حسب حاجتك؛ لا يحتاج البوت إلى GitHub Pages.
 
 **4) ارفع الملفات**
 
@@ -50,10 +49,6 @@ Settings → Secrets and variables → Actions → New repository secret، ثل�
 تبويب Actions → `sky-daily` → Run workflow.
 تشوف المنشور وصل للقناة خلال دقيقة.
 
-**7) الموقع**
-
-Settings → Pages → Source: Deploy from a branch → Branch: `main` / `/docs` → Save.
-بعد دقيقة يشتغل على `https://<اسمك>.github.io/sky-channel/`.
 
 ## الترجمة — بلا قاموس
 
@@ -67,7 +62,7 @@ Settings → Pages → Source: Deploy from a branch → Branch: `main` / `/docs`
 كل تشغيل يقرأ صفحة الأحداث في 9-bit، يختار الأحداث الشغّالة اليوم، ويترجم
 أسماءها. أول ما يبدأ حدث جديد ينشر منشور «أحداث سكاي الحالية» بقالب مرتب
 (الاسم والمدة، بلا روابط)، ومرة وحدة لكل حدث — السجل في `state/events.json`.
-الأحداث تظهر أيضًا في الموقع تحت المنشور اليومي.
+الأحداث تُنشر في قناة تيليجرام عند اكتشاف حدث جديد.
 
 ## الأخبار والشروحات
 
@@ -97,7 +92,7 @@ Settings → Pages → Source: Deploy from a branch → Branch: `main` / `/docs`
 ## التشغيل اليدوي داخل الكونتينر
 
 ```bash
-python3 sky.py --dry-run     # يطبع المنشور ويسوي الموقع بلا نشر
+python3 sky.py --dry-run     # يعرض المنشورات للتجربة دون نشر
 python3 sky.py               # ينشر (يحتاج TG_TOKEN و TG_CHANNEL)
 python3 sky.py --force       # ينشر حتى لو تاريخ المصدر قديم
 ```
