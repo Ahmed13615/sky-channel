@@ -28,7 +28,6 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
-          TG_ADMIN: ${{ secrets.TG_ADMIN }}
         run: python3 sky.py
 
       - name: Commit bot state
