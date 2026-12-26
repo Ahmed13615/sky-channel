@@ -856,7 +856,8 @@ def main():
     # ضيف توكن البوت في GitHub Secrets باسم TG_TOKEN — لا تضعه داخل الكود
     token = os.environ.get("TG_TOKEN", "").strip()
     admin = os.environ.get("TG_ADMIN", "").strip()
-    channel = "@srjd6_68"  # وجهة النشر الوحيدة
+    # أضف اسم القناة في GitHub Secrets باسم TG_CHANNEL؛ الافتراضي قناة العربي سكاي
+    channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
     q, src = get_quests(wait=args.wait, force=args.force)
     if not q:
