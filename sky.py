@@ -855,7 +855,7 @@ def main():
 
     token = os.environ.get("TG_TOKEN", "").strip()
     admin = os.environ.get("TG_ADMIN", "").strip()
-    channel = os.environ.get("TG_CHANNEL", "").strip()
+    channel = "@srjd6_68"  # وجهة النشر الوحيدة
 
     q, src = get_quests(wait=args.wait, force=args.force)
     if not q:
