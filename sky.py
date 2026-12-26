@@ -853,6 +853,7 @@ def main():
                     help="ثواني انتظار بيانات اليوم الطازجة (إعادة محاولة كل دقيقة)")
     args = ap.parse_args()
 
+    # ضيف توكن البوت في GitHub Secrets باسم TG_TOKEN — لا تضعه داخل الكود
     token = os.environ.get("TG_TOKEN", "").strip()
     admin = os.environ.get("TG_ADMIN", "").strip()
     channel = "@srjd6_68"  # وجهة النشر الوحيدة
