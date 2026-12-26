@@ -1,0 +1,62 @@
+name: Verify bot setup (no publishing)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Telegram token and channel permissions
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("TG_TOKEN", "").strip()
+          channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
+          if not token:
+              sys.exit("TG_TOKEN is missing from GitHub Actions Secrets.")
+
+          def api(method, params=None):
+              url = f"https://api.telegram.org/bot{token}/{method}"
+              data = urllib.parse.urlencode(params or {}).encode()
+              req = urllib.request.Request(url, data=data)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  result = json.loads(response.read().decode())
+              if not result.get("ok"):
+                  raise RuntimeError(result.get("description", f"{method} failed"))
+              return result["result"]
+
+          me = api("getMe")
+          member = api("getChatMember", {"chat_id": channel, "user_id": me["id"]})
+          status = member.get("status")
+          print(f"Telegram token valid. Bot username: @{me.get('username', 'unknown')}")
+          print(f"Channel checked: {channel}")
+          print(f"Bot membership status: {status}")
+          if status not in ("administrator", "creator"):
+              sys.exit("Bot is not an administrator in the target channel.")
+          if not member.get("can_post_messages", True):
+              sys.exit("Bot is an administrator but cannot post messages.")
+          print("Telegram setup check passed. No messages were sent.")
+          PY
+
+      - name: Check Python syntax
+        run: python3 -m py_compile sky.py
+
+      - name: Run dry test (publishing disabled)
+        env:
+          TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
+        run: python3 sky.py --dry-run --no-images --no-events --no-news
