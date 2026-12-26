@@ -754,10 +754,6 @@ def note_news(items: list[dict]) -> None:
             for i in items] + have
     state["items"] = have[:30]
     save_state(NEWS_STATE, state)
-    (BASE / "docs").mkdir(parents=True, exist_ok=True)
-    (BASE / "docs" / "news.txt").write_text(
-        "\n\n".join(build_news_post(x) for x in state["items"][:6]) or "لا توجد أخبار جديدة.",
-        encoding="utf-8")
 
 
 # ---------- time ----------
@@ -968,106 +964,6 @@ def tg_notify(text: str, token: str, chat: str):
         print("notify failed:", e, file=sys.stderr)
 
 
-# ---------- site ----------
-PAGE = """<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مهام سكاي اليوم — العربي سكاي</title>
-<meta name="description" content="مهام وشظايا Sky: Children of the Light اليومية بالعربية — تتحدّث تلقائياً كل يوم الساعة ١١:٣٠ صباحاً بتوقيت مكة.">
-<style>
-  :root { --bg:#0d0f14; --card:#151923; --line:#252b3a; --txt:#e8ecf4; --dim:#8b95ab; --gold:#f3c969; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:radial-gradient(900px 500px at 50% -12%, #1b2233, var(--bg));
-         color:var(--txt); font-family:"Segoe UI", Tahoma, system-ui, sans-serif; line-height:1.7; }
-  .wrap { max-width:760px; margin:0 auto; padding:28px 18px 64px; }
-  header { text-align:center; margin-bottom:22px; }
-  h1 { font-size:1.45rem; margin:0 0 6px; letter-spacing:.3px; }
-  h1 span { color:var(--gold); }
-  .sub { color:var(--dim); font-size:.86rem; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; }
-  pre { white-space:pre-wrap; word-wrap:break-word; font-family:inherit; font-size:.95rem;
-        margin:0; color:var(--txt); }
-  .bar { display:flex; gap:10px; flex-wrap:wrap; margin:14px 0 26px; }
-  button, .btn { flex:1; min-width:150px; text-align:center; padding:12px 16px; border-radius:11px;
-          border:1px solid var(--line); background:#1c2230; color:var(--txt); font-size:.95rem;
-          cursor:pointer; text-decoration:none; transition:.15s; }
-  button:hover, .btn:hover { background:#232c3e; border-color:#3a4560; }
-  .primary { background:linear-gradient(135deg,#f3c969,#d9a63c); color:#1a1405; border:none; font-weight:700; }
-  h2 { font-size:1rem; color:var(--dim); font-weight:600; margin:28px 0 10px; }
-  ul { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
-  li a { display:block; padding:11px 14px; border:1px solid var(--line); border-radius:11px;
-         color:var(--txt); text-decoration:none; background:#141926; font-size:.9rem; }
-  li a:hover { border-color:var(--gold); }
-  footer { text-align:center; color:var(--dim); font-size:.8rem; margin-top:34px; }
-  .ok { color:#7ad19a; } .warn { color:#e8b45a; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <h1>مهام <span>سكاي</span> اليوم</h1>
-    <div class="sub">__DATE__ · تتحدّث تلقائياً كل يوم الساعة ١١:٣٠ بتوقيت مكة</div>
-  </header>
-
-  <div class="card"><pre id="post">__POST__</pre></div>
-
-  <div class="bar">
-    <button class="primary" onclick="cp()">انسخ المنشور</button>
-    <a class="btn" href="https://t.me/S_k_y_g" target="_blank" rel="noopener">القناة على تلجرام</a>
-  </div>
-
-  <h2>أحداث سكاي الحالية</h2>
-  <div class="card"><pre>__EVENTS__</pre></div>
-
-  <h2>آخر الأخبار والشروحات</h2>
-  <div class="card"><pre>__NEWS__</pre></div>
-
-  <h2>أرشيف الأيام</h2>
-  <ul>__ARCHIVE__</ul>
-
-  <footer>العربي سكاي · قناة يومية لمهام Sky: Children of the Light</footer>
-</div>
-<script>
-function cp(){
-  var t = document.getElementById('post').innerText;
-  navigator.clipboard.writeText(t).then(function(){
-    var b = document.querySelector('.primary'); var o = b.innerText;
-    b.innerText = 'تم النسخ ✓'; setTimeout(function(){ b.innerText = o; }, 1600);
-  });
-}
-</script>
-</body>
-</html>
-"""
-
-
-def render_site(post: str, docs: Path, day: str, missing: list[str]):
-    docs.mkdir(parents=True, exist_ok=True)
-    archive_dir = docs / "archive"
-    archive_dir.mkdir(exist_ok=True)
-    (archive_dir / f"{day}.txt").write_text(post, encoding="utf-8")
-
-    files = sorted((p.stem for p in archive_dir.glob("*.txt")), reverse=True)
-    items = "\n".join(
-        f'    <li><a href="archive/{f}.txt">{f}</a></li>' for f in files[:30]
-    ) or "    <li><a>لا يوجد أرشيف بعد</a></li>"
-
-    ev_file = docs / "events.txt"
-    ev_text = ev_file.read_text(encoding="utf-8") if ev_file.exists() else "لا توجد أحداث حالياً."
-    news_file = docs / "news.txt"
-    news_text = news_file.read_text(encoding="utf-8") if news_file.exists() else "لا توجد أخبار جديدة."
-
-    page = (PAGE.replace("__POST__", html.escape(post))
-                .replace("__DATE__", day)
-                .replace("__EVENTS__", html.escape(ev_text))
-                .replace("__NEWS__", html.escape(news_text))
-                .replace("__ARCHIVE__", items))
-    (docs / "index.html").write_text(page, encoding="utf-8")
-    (docs / "latest.txt").write_text(post, encoding="utf-8")
-
-
 def same_day_jst(start_jp: str | None) -> bool:
     """المصدر يبدأ يومه بتوقيت اليابان — لو التاريخ مختلف، البيانات قديمة."""
     if not start_jp:
@@ -1089,7 +985,6 @@ def main():
     ap.add_argument("--no-images", action="store_true", help="بدون تنزيل صور")
     ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
     ap.add_argument("--no-news", action="store_true", help="بدون نشر الأخبار والشروحات")
-    ap.add_argument("--no-site", action="store_true")
     ap.add_argument("--force", action="store_true", help="انشر حتى لو تاريخ المصدر قديم")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
     ap.add_argument("--wait", type=int, default=0,
@@ -1148,9 +1043,6 @@ def main():
 
     evs = [] if args.no_events else active_events(get_events())
     ev_post = build_events_post(evs) if evs else ""
-    if ev_post:
-        (BASE / "docs").mkdir(parents=True, exist_ok=True)
-        (BASE / "docs" / "events.txt").write_text(ev_post, encoding="utf-8")
 
     news = [] if args.no_news else get_news()
 
@@ -1163,8 +1055,6 @@ def main():
             print("\n=== أحداث اليوم ===\n" + ev_post)
         for n in news:
             print("\n=== خبر جديد ===\n" + build_news_post(n))
-        if not args.no_site:
-            render_site(post, BASE / "docs", day, missing)
         return
 
     publish_ok = False
@@ -1272,8 +1162,6 @@ def main():
     if token and admin and missing:
         tg_notify("⚠️ مهام بلا ترجمة اليوم: " + " | ".join(missing), token, admin)
 
-    if not args.no_site:
-        render_site(post, BASE / "docs", day, missing)
 
 
 if __name__ == "__main__":
