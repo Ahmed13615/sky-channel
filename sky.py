@@ -817,15 +817,6 @@ def tg_send_media_group(files: list[str], caption: str, token: str, chat: str) -
         return json.loads(r.read().decode())
 
 
-def tg_notify(text: str, token: str, chat: str):
-    try:
-        data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
-        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-        urllib.request.urlopen(req, timeout=30).read()
-    except Exception as e:
-        print("notify failed:", e, file=sys.stderr)
-
-
 def same_day_jst(start_jp: str | None) -> bool:
     """المصدر يبدأ يومه بتوقيت اليابان — لو التاريخ مختلف، البيانات قديمة."""
     if not start_jp:
@@ -855,7 +846,6 @@ def main():
 
     # ضيف توكن البوت في GitHub Secrets باسم TG_TOKEN — لا تضعه داخل الكود
     token = os.environ.get("TG_TOKEN", "").strip()
-    admin = os.environ.get("TG_ADMIN", "").strip()
     # أضف اسم القناة في GitHub Secrets باسم TG_CHANNEL؛ الافتراضي قناة العربي سكاي
     channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
@@ -863,8 +853,6 @@ def main():
     if not q:
         msg = "⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي."
         print(msg, file=sys.stderr)
-        if token and admin:
-            tg_notify(msg, token, admin)
         sys.exit(1)
     if args.force and not same_day_jst(q.get("start")):
         print(f"⚠️ --force: بيانات {q.get('start')} ({src})", file=sys.stderr)
@@ -971,8 +959,6 @@ def main():
         else:
             msg = "⚠️ فشل تأكيد نشر مهام اليوم في تيليجرام؛ لم تُحفظ حالة النشر وستُعاد المحاولة في التشغيل القادم."
             print(msg, file=sys.stderr)
-            if admin:
-                tg_notify(msg, token, admin)
             sys.exit(1)
 
     # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
@@ -1023,8 +1009,6 @@ def main():
     else:
         print("الأخبار: ما في جديد", file=sys.stderr)
 
-    if token and admin and missing:
-        tg_notify("⚠️ مهام بلا ترجمة اليوم: " + " | ".join(missing), token, admin)
 
 
 
