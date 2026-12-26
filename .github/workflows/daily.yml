@@ -26,7 +26,7 @@ jobs:
 
       - name: Publish to Telegram
         env:
-          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN || '8122058895:AAGD9yfShuZIjRQZxVnFXM50bGH3q_8_VPI'}}
           TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
         run: python3 sky.py
 
