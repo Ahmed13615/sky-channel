@@ -24,6 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check Python syntax
+        run: python3 -m py_compile sky.py
+
       - name: Publish to Telegram
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
