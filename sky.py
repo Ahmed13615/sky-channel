@@ -657,7 +657,7 @@ def official_news_entries() -> list[dict]:
     unique = {}
     for item in out:
         # Unicode-aware normalization keeps Japanese and other non-Latin titles distinct.
-        key = re.sub(r"[^\\w]+", "", item["title_source"].casefold(), flags=re.UNICODE)
+        key = re.sub(r"[^\w]+", "", item["title_source"].casefold(), flags=re.UNICODE)
         if not key:
             key = item["url"].rstrip("/").casefold()
         current = unique.get(key)
