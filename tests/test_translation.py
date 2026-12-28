@@ -275,5 +275,19 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 1)
         self.assertEqual(sleep.call_args.args[0], 12.0)
 
+
+class OfficialAnnouncementTranslationTests(unittest.TestCase):
+    def test_english_announcement_uses_auto_detected_arabic_translation(self):
+        translation._translate_auto_cached.cache_clear()
+        with patch.object(translation, "_request_translation_auto", return_value="تحديث جديد للعبة"):
+            result = translation.translate_to_ar("A new game update is now available.")
+        self.assertEqual(result, "تحديث جديد للعبة")
+
+    def test_empty_official_text_does_not_call_provider(self):
+        with patch.object(translation, "_request_translation_auto") as provider:
+            self.assertIsNone(translation.translate_to_ar("  "))
+            provider.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
