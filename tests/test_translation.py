@@ -42,6 +42,26 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertEqual(result, "روح")
         self.assertFalse(translation.contains_japanese(result or ""))
 
+    def test_expanded_spirit_glossary_covers_multiple_eras(self):
+        cases = {
+            "指差すキャンドル職人": "صانع الشموع المشير",
+            "敬礼する守護者": "الحارس المؤدي للتحية",
+            "海月の語り部": "راوي قناديل البحر",
+            "水の預言者": "نبي الماء",
+            "繊細な漁師": "الصياد الحسّاس",
+            "忘れっぽい劇作家": "كاتب المسرحيات كثير النسيان",
+        }
+        for japanese, arabic in cases.items():
+            with self.subTest(japanese=japanese):
+                protected, replacements = translation._protect_terms(japanese)
+                self.assertEqual(list(replacements.values()), [arabic])
+                self.assertNotIn(japanese, protected)
+
+    def test_long_spirit_name_wins_over_generic_spirit_term(self):
+        protected, replacements = translation._protect_terms("のんびり屋の音楽家")
+        self.assertEqual(list(replacements.values()), ["الموسيقي الهادئ"])
+        self.assertNotIn("精霊", protected)
+
 
 if __name__ == "__main__":
     unittest.main()
