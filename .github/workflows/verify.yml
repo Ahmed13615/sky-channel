@@ -56,7 +56,7 @@ jobs:
           PY
 
       - name: Check Python syntax
-        run: python3 -m py_compile sky.py translation.py tests/test_translation.py
+        run: python3 -m py_compile sky.py translation.py tests/*.py
 
       - name: Test translation glossary and quality checks
         run: python3 -m unittest discover -s tests -v
