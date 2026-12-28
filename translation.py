@@ -16,6 +16,11 @@ import urllib.request
 from functools import lru_cache
 
 
+# Public Google web translation endpoint is rate-limited; serialize requests.
+_MIN_REQUEST_INTERVAL = 1.25
+_last_request_at = 0.0
+
+
 # Curated Japanese -> Arabic terminology. Longer expressions are protected
 # before machine translation so generic meanings cannot corrupt game terms.
 SKY_TERMS = {
@@ -252,6 +257,11 @@ def contains_japanese(text: str) -> bool:
 
 
 def _google_request(text: str, host: str) -> str:
+    global _last_request_at
+    # A small global delay reduces bursts when several daily tasks are translated.
+    wait = _MIN_REQUEST_INTERVAL - (time.monotonic() - _last_request_at)
+    if wait > 0:
+        time.sleep(wait)
     query = urllib.parse.urlencode({
         "client": "gtx", "sl": "ja", "tl": "ar", "dt": "t", "q": text
     })
@@ -260,6 +270,7 @@ def _google_request(text: str, host: str) -> str:
         "User-Agent": "Mozilla/5.0 (compatible; SkyArabicBot/1.0)",
         "Accept": "application/json,text/plain,*/*",
     })
+    _last_request_at = time.monotonic()
     with urllib.request.urlopen(request, timeout=18) as response:
         payload = json.loads(response.read().decode("utf-8"))
     segments = payload[0] if isinstance(payload, list) and payload else None
@@ -275,17 +286,35 @@ def _google_request(text: str, host: str) -> str:
 
 
 def _request_translation(text: str) -> str:
-    """Retry transient failures and try Google's alternate web hostname."""
+    """Retry carefully, honoring HTTP 429 Retry-After instead of hammering endpoints."""
     errors: list[str] = []
-    for host in ("translate.googleapis.com", "translate.google.com"):
-        for attempt in range(2):
-            try:
-                return _google_request(text, host)
-            except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
-                errors.append(f"{host}: {exc}")
-                if attempt == 0:
-                    time.sleep(0.8)
-    raise RuntimeError("; ".join(errors[-4:]))
+    hosts = ("translate.googleapis.com", "translate.google.com")
+    for index, host in enumerate(hosts):
+        try:
+            return _google_request(text, host)
+        except urllib.error.HTTPError as exc:
+            errors.append(f"{host}: HTTP {exc.code}")
+            if exc.code == 429:
+                # Public endpoint has no availability guarantee. Wait once, then
+                # try the alternate hostname; never run rapid repeated retries.
+                retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+                try:
+                    delay = min(30.0, max(5.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = 12.0
+                if index == 0:
+                    time.sleep(delay)
+                    continue
+                break
+            if index == 0:
+                time.sleep(1.5)
+                continue
+            break
+        except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
+            errors.append(f"{host}: {exc}")
+            if index == 0:
+                time.sleep(1.5)
+    raise RuntimeError("; ".join(errors[-2:]))
 
 
 @lru_cache(maxsize=512)
