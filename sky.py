@@ -144,7 +144,7 @@ def parse_shards(page: str) -> dict:
             if "場所" in k:
                 out["place_jp"] = v
                 if len(raw_cells) > 1:
-                    link = re.search(r'href=["\\'](https://(?:www\\.)?9-bit\\.jp/skygold/\\d+/?)[\\'"]',
+                    link = re.search(r"""href=["'](https://(?:www\.)?9-bit\.jp/skygold/\d+/?)[\'"]""",
                                      raw_cells[1], flags=re.I)
                     if link:
                         out["place_url"] = link.group(1).replace("www.9-bit.jp", "9-bit.jp")
@@ -246,7 +246,7 @@ def parse_shard_route(page: str) -> list[str]:
 def enrich_shard_route(shard: dict) -> dict:
     """Load the exact-area guide linked by the daily shard page, if available."""
     url = shard.get("place_url")
-    if not url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", url):
+    if not url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", url):
         return shard
     try:
         shard["route_jp"] = parse_shard_route(fetch(url, tries=1))
@@ -906,7 +906,7 @@ def shard_reward_text(shard: dict) -> str:
     """Return a grounded reward estimate; never invent a precise value for unknown areas."""
     kind = shard.get("kind_jp") or ""
     place = (shard.get("place_jp") or "").split(">")[-1]
-    place = re.sub(r"\\s+", "", place)
+    place = re.sub(r"\s+", "", place)
     if "黒" in kind:
         return "1–2 شمعة عادية (بحسب مستوى شريط الشموع لديك)"
     if "赤" in kind:
