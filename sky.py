@@ -623,6 +623,7 @@ def parse_helpshift_entries(page: str) -> list[dict]:
             raw_title, re.I
         )
         title = raw_title[:date_match.end()].strip() if date_match else raw_title
+        excerpt = raw_title[date_match.end():].strip(" .-–—") if date_match else ""
         ts = _official_date_from_title(title)
         if not ts:
             continue
@@ -631,7 +632,7 @@ def parse_helpshift_entries(page: str) -> list[dict]:
             continue
         seen.add(url)
         out.append({
-            "url": url, "title_source": title, "desc_source": "",
+            "url": url, "title_source": title, "desc_source": excerpt[:700],
             "ts": ts, "source": "مركز دعم thatgamecompany الرسمي",
             "img": "", "source_lang": "auto",
         })
@@ -642,19 +643,13 @@ def official_news_entries() -> list[dict]:
     """يجمع الإعلانات الرسمية؛ تعطل مصدر واحد لا يعطل بقية المصادر."""
     out: list[dict] = []
     try:
-        payload = json.loads(fetch(OFFICIAL_STEAM_NEWS_URL))
+        payload = json.loads(fetch(OFFICIAL_STEAM_NEWS_URL, tries=1))
         out.extend(parse_steam_news(payload))
     except Exception as exc:
         print("تعذّر جلب إعلانات Steam الرسمية:", exc, file=sys.stderr)
     try:
-        page = fetch(OFFICIAL_HELPSHIFT_URL)
-        help_entries = parse_helpshift_entries(page)
-        for item in help_entries:
-            meta = page_meta(item["url"])
-            if meta:
-                item["desc_source"] = meta.get("desc_jp", "")[:700]
-                item["img"] = meta.get("img", "")
-        out.extend(help_entries)
+        page = fetch(OFFICIAL_HELPSHIFT_URL, tries=1)
+        out.extend(parse_helpshift_entries(page))
     except Exception as exc:
         print("تعذّر جلب ملاحظات التحديث الرسمية:", exc, file=sys.stderr)
 
