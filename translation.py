@@ -114,6 +114,15 @@ SKY_TERMS = {
     "ケープ": "عباءة",
     "楽器": "آلة موسيقية",
     "楽譜": "نوتة موسيقية",
+    # Exact daily-quest phrases verified against the live 9-bit source.
+    # Keep complete sentences ahead of shorter generic terms in the matcher.
+    "音色の案内人に星月夜の砂漠で会いましょう": "قابل مرشد الألحان في صحراء ليلة مرصعة بالنجوم",
+    "光のクラゲにエナジーを回復してもらう": "استعد طاقتك بمساعدة قنديل البحر المضيء",
+    "書庫で光をつかまえる": "اجمع الضوء في قبو المعرفة",
+    "プレイヤーに手を振る": "لوّح للاعب",
+    "通常キャンドル": "شموع عادية",
+    "音色の案内人": "مرشد الألحان",
+    "星月夜の砂漠": "صحراء ليلة مرصعة بالنجوم",
     # Permanent spirits: Japanese names paired with consistent Arabic display names.
     "指差すキャンドル職人": "صانع الشموع المشير",
     "先導する星読み": "قارئ النجوم المرشد",
