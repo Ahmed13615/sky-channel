@@ -1,4 +1,6 @@
 import unittest
+import urllib.error
+from email.message import Message
 from unittest.mock import patch
 
 import translation
@@ -62,6 +64,26 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertEqual(list(replacements.values()), ["الموسيقي الهادئ"])
         self.assertNotIn("精霊", protected)
 
+    def test_rate_limit_honors_retry_after_and_uses_fallback_host(self):
+        headers = Message()
+        headers['Retry-After'] = '7'
+        limited = urllib.error.HTTPError('https://translate.googleapis.com', 429, 'Too Many Requests', headers, None)
+        with patch.object(translation, '_google_request', side_effect=[limited, 'تمت الترجمة']) as request, patch.object(translation.time, 'sleep') as sleep:
+            result = translation._request_translation('テスト')
+        self.assertEqual(result, 'تمت الترجمة')
+        sleep.assert_called_once_with(7.0)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[1].args[1], 'translate.google.com')
+
+    def test_rate_limit_does_not_trigger_many_rapid_retries(self):
+        headers = Message()
+        limited = urllib.error.HTTPError('https://translate.googleapis.com', 429, 'Too Many Requests', headers, None)
+        with patch.object(translation, '_google_request', side_effect=[limited, limited]) as request, patch.object(translation.time, 'sleep') as sleep:
+            with self.assertRaises(RuntimeError):
+                translation._request_translation('テスト')
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(sleep.call_args.args[0], 12.0)
 
 if __name__ == "__main__":
     unittest.main()
