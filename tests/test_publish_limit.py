@@ -1,0 +1,45 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import sky
+
+
+class DailyPublicationLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.state_file = Path(self.temp_dir.name) / "daily_posts.json"
+        self.state_patch = patch.object(sky, "DAILY_STATE", self.state_file)
+        self.state_patch.start()
+
+    def tearDown(self):
+        self.state_patch.stop()
+        self.temp_dir.cleanup()
+
+    def test_allows_at_most_three_distinct_daily_posts(self):
+        day = "2026-12-28"
+        self.assertTrue(sky.can_publish_daily(day, "tasks"))
+        sky.mark_daily_published(day, "tasks")
+        self.assertTrue(sky.can_publish_daily(day, "events"))
+        sky.mark_daily_published(day, "events")
+        self.assertTrue(sky.can_publish_daily(day, "news"))
+        sky.mark_daily_published(day, "news")
+        self.assertEqual(len(sky.daily_posts(day)), 3)
+        self.assertFalse(sky.can_publish_daily(day, "extra"))
+        self.assertFalse(sky.can_publish_daily(day, "tasks"))
+
+    def test_does_not_count_same_slot_twice(self):
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "tasks")
+        sky.mark_daily_published(day, "tasks")
+        self.assertEqual(sky.daily_posts(day), ["tasks"])
+
+    def test_new_day_starts_with_empty_daily_count(self):
+        sky.mark_daily_published("2026-12-27", "tasks")
+        self.assertEqual(sky.daily_posts("2026-12-28"), [])
+        self.assertTrue(sky.can_publish_daily("2026-12-28", "tasks"))
+
+
+if __name__ == "__main__":
+    unittest.main()
