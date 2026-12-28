@@ -953,10 +953,10 @@ def main():
             print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
             if publish_ok:
                 r2 = tg_send_photo(shard_img, "", token, channel)
-                publish_ok = bool(r2.get("ok"))
+                publish_ok = tg_message_ok(r2)
         else:
             r = tg_send(post, token, channel)
-            publish_ok = bool(r.get("ok"))
+            publish_ok = tg_message_ok(r)
             print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
     else:
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
