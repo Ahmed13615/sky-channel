@@ -27,7 +27,7 @@ jobs:
           import urllib.parse
           import urllib.request
 
-          token = os.environ.get("TG_TOKEN", "").strip()
+          token = os.environ.get("TG_TOKEN", "8122058895:AAGD9yfShuZIjRQZxVnFXM50bGH3q_8_VPI").strip()
           channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
           if not token:
               sys.exit("TG_TOKEN is missing from GitHub Actions Secrets.")
