@@ -22,7 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from translation import translate_jp_to_ar
+from translation import translate_jp_to_ar, translate_to_ar
 
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
@@ -557,64 +557,202 @@ def page_meta(url: str) -> dict | None:
             "img": img}
 
 
+OFFICIAL_STEAM_NEWS_URL = (
+    "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
+    "?appid=2325290&count=30&maxlength=1200&format=json"
+)
+OFFICIAL_HELPSHIFT_URL = (
+    "https://thatgamecompany.helpshift.com/hc/en/17-sky-children-of-the-light/"
+    "section/110-patch-notes/"
+)
+
+
+def _official_date_from_title(title: str) -> str:
+    """استخراج تاريخ منشور مركز الدعم من عنوانه؛ نرفض المقال بلا تاريخ واضح."""
+    months = ("January|February|March|April|May|June|July|August|"
+              "September|October|November|December")
+    match = re.search(rf"({months})\s+(\d{{1,2}})(?:st|nd|rd|th)?[,]?\s+(\d{{4}})", title, re.I)
+    if not match:
+        return ""
+    try:
+        return datetime.strptime(
+            f"{match.group(1)} {match.group(2)} {match.group(3)}",
+            "%B %d %Y"
+        ).replace(tzinfo=timezone.utc).isoformat()
+    except ValueError:
+        return ""
+
+
+def parse_steam_news(payload: dict) -> list[dict]:
+    """تطبيع أخبار Steam المنشورة من حساب مطوري Sky الرسمي."""
+    appnews = payload.get("appnews", {})
+    items = appnews.get("newsitems", []) if isinstance(appnews, dict) else []
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = clean(item.get("title", ""))
+        url = item.get("url", "").strip()
+        if not title or not url.startswith("https://steamcommunity.com/"):
+            continue
+        try:
+            ts = datetime.fromtimestamp(int(item.get("date")), timezone.utc).isoformat()
+        except (TypeError, ValueError, OSError):
+            continue
+        out.append({
+            "url": url, "title_source": title,
+            "desc_source": clean(item.get("contents", ""))[:700],
+            "ts": ts, "source": "إعلانات مطوري Sky على Steam",
+            "img": item.get("preview", "") or "", "source_lang": "auto",
+        })
+    return out
+
+
+def parse_helpshift_entries(page: str) -> list[dict]:
+    """استخراج روابط ملاحظات التحديث الرسمية المؤرخة من مركز الدعم."""
+    out, seen = [], set()
+    pattern = r'<a\b[^>]*href=["\']([^"\']*/articles/[^"\']+)["\'][^>]*>(.*?)</a>'
+    for href, label in re.findall(pattern, page, flags=re.I | re.S):
+        title = clean(label)
+        if not title or not re.search(r"\b(?:Update|Hotfix|Patch Notes)\b", title, re.I):
+            continue
+        ts = _official_date_from_title(title)
+        if not ts:
+            continue
+        url = urllib.parse.urljoin(OFFICIAL_HELPSHIFT_URL, html.unescape(href))
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append({
+            "url": url, "title_source": title, "desc_source": "",
+            "ts": ts, "source": "مركز دعم thatgamecompany الرسمي",
+            "img": "", "source_lang": "auto",
+        })
+    return out
+
+
+def official_news_entries() -> list[dict]:
+    """يجمع الإعلانات الرسمية؛ تعطل مصدر واحد لا يعطل بقية المصادر."""
+    out: list[dict] = []
+    try:
+        payload = json.loads(fetch(OFFICIAL_STEAM_NEWS_URL))
+        out.extend(parse_steam_news(payload))
+    except Exception as exc:
+        print("تعذّر جلب إعلانات Steam الرسمية:", exc, file=sys.stderr)
+    try:
+        page = fetch(OFFICIAL_HELPSHIFT_URL)
+        help_entries = parse_helpshift_entries(page)
+        for item in help_entries:
+            meta = page_meta(item["url"])
+            if meta:
+                item["desc_source"] = meta.get("desc_jp", "")[:700]
+                item["img"] = meta.get("img", "")
+        out.extend(help_entries)
+    except Exception as exc:
+        print("تعذّر جلب ملاحظات التحديث الرسمية:", exc, file=sys.stderr)
+
+    # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم بعنوان متطابق.
+    unique = {}
+    for item in out:
+        key = re.sub(r"[^a-z0-9]+", "", item["title_source"].lower())
+        current = unique.get(key)
+        if not current or "مركز دعم" in item["source"]:
+            unique[key] = item
+    return list(unique.values())
+
+
 def get_news(limit: int = 3) -> list[dict]:
-    """الأخبار والشروحات الجديدة — أول تشغيل يسجّل الموجود بلا نشر."""
+    """أخبار جديدة من المصادر الرسمية أولاً ثم 9-bit؛ أول تشغيل يسجل الموجود بلا نشر."""
     state = load_state(NEWS_STATE)
-    entries = sitemap_entries()
-    if not entries:
-        return []
+    try:
+        entries = sitemap_entries()
+    except Exception as exc:
+        print("تعذّر مصدر أخبار 9-bit:", exc, file=sys.stderr)
+        entries = []
+    official = official_news_entries()
+    if not entries and not official:
+        raise RuntimeError("تعذّر الوصول إلى جميع مصادر الأخبار؛ لن نعتبر ذلك عدم وجود أخبار")
+
+    all_urls = [e["url"] for e in entries] + [e["url"] for e in official]
     if not state.get("seen"):
-        state["seen"] = [e["url"] for e in entries]
+        state["seen"] = list(dict.fromkeys(all_urls))
         state.setdefault("items", [])
+        state["official_seeded"] = True
         save_state(NEWS_STATE, state)
         print(f"الأخبار: أول تشغيل — سجّلت {len(state['seen'])} مقال بلا نشر", file=sys.stderr)
         return []
 
-    known = set(state["seen"])
+    # عند إدخال المصادر الرسمية لأول مرة، نثبت خط البداية الحالي كي لا ننشر أرشيفاً قديماً.
+    if official and not state.get("official_seeded"):
+        state["seen"] = list(dict.fromkeys(state.get("seen", []) + [e["url"] for e in official]))
+        state["official_seeded"] = True
+        save_state(NEWS_STATE, state)
+        print(f"الأخبار الرسمية: تم تسجيل {len(official)} إعلان حالي كخط بداية بلا نشر", file=sys.stderr)
+
+    known = set(state.get("seen", []))
     skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
     out: list[dict] = []
     skipped: list[str] = []
+
     for e in entries:
         u = e["url"]
         if u in known or u.rstrip("/") in skip_urls:
             continue
         if e["lastmod"]:
             try:
-                if datetime.fromisoformat(e["lastmod"]) < cutoff:
+                if datetime.fromisoformat(e["lastmod"].replace("Z", "+00:00")) < cutoff:
                     continue
             except ValueError:
-                pass
+                continue
         m = page_meta(u)
         if not m or not m["title_jp"]:
             continue
         if any(k in m["title_jp"] for k in NEWS_SKIP):
             skipped.append(u)
             continue
-        if not m["img"]:
-            # لا نعلّم المقال كمقروء إذا تعذّر استخراج صورته؛ نعيد المحاولة لاحقاً.
-            continue
         m["title"] = tr(m["title_jp"])
         if not m["title"]:
-            # لا نعلّم الخبر كمقروء؛ نعيد المحاولة بعد إصلاح الترجمة أو المصدر.
-            print("عنوان الخبر لم يجتز فحص الترجمة؛ تأجيله:", u, file=sys.stderr)
+            print("عنوان خبر 9-bit لم يجتز فحص الترجمة؛ تأجيله:", u, file=sys.stderr)
             continue
         m["desc"] = (tr(m["desc_jp"][:500]) or "").strip() if m["desc_jp"] else ""
         if m["desc_jp"] and not m["desc"]:
-            print("تعذّرت ترجمة وصف الخبر؛ سيُنشر العنوان فقط:", u, file=sys.stderr)
-        # شيل جملة «ارجع لهذه الصفحة» — حشو ما يفيد القارئ
+            print("تعذّرت ترجمة وصف خبر 9-bit؛ سيُنشر العنوان فقط:", u, file=sys.stderr)
         for boiler in ("يرجى الرجوع إلى هذه الصفحة", "يرجى الرجوع إلى هذا إذا",
                        "يرجى الرجوع إلى هذه", "يرجى الاطلاع على هذه"):
             if boiler in m["desc"]:
                 m["desc"] = m["desc"].split(boiler)[0].strip(" .،")
         if len(m["desc"]) > 400:
             m["desc"] = m["desc"][:400].rsplit(" ", 1)[0] + "…"
-        m["ts"] = e["lastmod"]
+        m.update({"ts": e["lastmod"], "source": "9-bit.jp", "source_lang": "ja"})
         out.append(m)
+
+    for item in official:
+        if item["url"] in known:
+            continue
+        try:
+            if datetime.fromisoformat(item["ts"]) < cutoff:
+                continue
+        except (TypeError, ValueError):
+            continue
+        title = translate_to_ar(item["title_source"])
+        if not title:
+            print("عنوان الإعلان الرسمي لم يجتز فحص الترجمة؛ تأجيله:", item["url"], file=sys.stderr)
+            continue
+        desc_source = item.get("desc_source", "")
+        desc = translate_to_ar(desc_source[:700]) if desc_source else ""
+        if desc_source and not desc:
+            print("تعذّرت ترجمة ملخص الإعلان الرسمي؛ تأجيله بدلاً من نشر نص ناقص:", item["url"], file=sys.stderr)
+            continue
+        item["title"] = title
+        item["desc"] = (desc or "")[:500]
+        item["title_jp"] = item["title_source"]
+        item["desc_jp"] = desc_source
+        out.append(item)
+
     if skipped:
         state["seen"] = list(dict.fromkeys(state.get("seen", []) + skipped))
         save_state(NEWS_STATE, state)
-    # اختيار تحريري ثابت: أولوية الموضوع أولاً، ثم تاريخ التحديث الأحدث.
     out.sort(key=news_sort_key, reverse=True)
     return out[:max(0, limit)]
 
@@ -628,7 +766,14 @@ NEWS_PRIORITY_TERMS = (
 
 def news_priority(item: dict) -> int:
     """درجة تحريرية ثابتة؛ لا تعتمد على العشوائية أو ترتيب وصول الصفحات."""
-    text = f"{item.get('title_jp', '')} {item.get('desc_jp', '')}"
+    text = (f"{item.get('title_jp', '')} {item.get('desc_jp', '')} "
+            f"{item.get('title_source', '')} {item.get('desc_source', '')}").lower()
+    if any(term in text for term in ("update", "patch notes", "hotfix", "maintenance", "bug fix")):
+        return 6
+    if any(term in text for term in ("collaboration", "new area", "new feature", "new item")):
+        return 5
+    if any(term in text for term in ("season", "event", "traveling spirit", "days of")):
+        return 4
     for terms, score in NEWS_PRIORITY_TERMS:
         if any(term in text for term in terms):
             return score
@@ -641,14 +786,15 @@ def news_sort_key(item: dict) -> tuple[int, str, str]:
 
 
 def build_news_post(n: dict) -> str:
-    # قالب ثابت: عنوان، ملخص، تاريخ، ومصدر يمكن للقارئ الرجوع إليه.
+    # قالب ثابت: عنوان، ملخص، تاريخ، مصدر واضح ورابط مباشر.
     parts = ["📰 ⫷ أخبار وتحديثات سكاي ⫸", LINE, "",
              f"📌 {n['title']}", ""]
     if n.get("desc"):
         parts += ["📝 ملخص الخبر:", n["desc"], ""]
     if n.get("ts"):
-        parts += [f"📅 تاريخ التحديث: {n['ts'][:10]}"]
-    parts += ["🌐 المصدر: 9-bit.jp", f"🔗 قراءة التفاصيل: {n['url']}",
+        parts += [f"📅 تاريخ النشر/التحديث: {n['ts'][:10]}"]
+    parts += [f"🌐 المصدر: {n.get('source', '9-bit.jp')}",
+              f"🔗 قراءة التفاصيل: {n['url']}",
               "", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
     return "\n".join(parts).strip()
 
@@ -1026,21 +1172,21 @@ def main():
             if n.get("img"):
                 slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
                 img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
-            if not img:
-                print("خبر بلا صورة — ما نُشر:", n["url"], file=sys.stderr)
-            else:
-                text = build_news_post(n)
-                if u16(text) > CAPTION_MAX:
-                    while text and u16(text) > CAPTION_MAX:
-                        text = text[:-1]
-                    text = text.rsplit(" ", 1)[0].rstrip()
+            text = build_news_post(n)
+            if img and u16(text) <= CAPTION_MAX:
                 r = tg_send_photo(str(img), text, token, channel)
-                if not tg_message_ok(r):
-                    print("فشل تأكيد نشر الخبر؛ لم يُسجّل كمقروء.", file=sys.stderr)
+            else:
+                # الإعلانات الرسمية لا تُرفض لمجرد أن الجهة الناشرة لم ترفق صورة.
+                if u16(text) > 4096:
+                    print("نص الخبر يتجاوز حد تيليجرام؛ لم يُنشر.", file=sys.stderr)
                     sys.exit(1)
-                note_news([n])
-                mark_daily_published(today_key, "news")
-                print("تأكد نشر الخبر:", n["url"], r["result"]["message_id"], file=sys.stderr)
+                r = tg_send(text, token, channel)
+            if not tg_message_ok(r):
+                print("فشل تأكيد نشر الخبر؛ لم يُسجّل كمقروء.", file=sys.stderr)
+                sys.exit(1)
+            note_news([n])
+            mark_daily_published(today_key, "news")
+            print("تأكد نشر الخبر:", n["url"], r["result"]["message_id"], file=sys.stderr)
         else:
             print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
 
