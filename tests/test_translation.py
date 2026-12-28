@@ -44,6 +44,21 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertEqual(result, "روح")
         self.assertFalse(translation.contains_japanese(result or ""))
 
+    def test_verified_daily_quest_phrases_use_curated_arabic(self):
+        cases = {
+            "プレイヤーに手を振る": "لوّح للاعب",
+            "書庫で光をつかまえる": "اجمع الضوء في قبو المعرفة",
+            "光のクラゲにエナジーを回復してもらう": "استعد طاقتك بمساعدة قنديل البحر المضيء",
+            "音色の案内人に星月夜の砂漠で会いましょう": "قابل مرشد الألحان في صحراء ليلة مرصعة بالنجوم",
+            "通常キャンドル": "شموع عادية",
+        }
+        for japanese, arabic in cases.items():
+            with self.subTest(japanese=japanese):
+                protected, replacements = translation._protect_terms(japanese)
+                self.assertEqual(list(replacements.values()), [arabic])
+                self.assertNotIn(japanese, protected)
+                self.assertFalse(translation.contains_japanese(arabic))
+
     def test_expanded_spirit_glossary_covers_multiple_eras(self):
         cases = {
             "指差すキャンドル職人": "صانع الشموع المشير",
