@@ -445,8 +445,9 @@ def build_events_post(evts: list[dict]) -> str:
         if not title:
             raise RuntimeError(f"تعذّرت ترجمة اسم الحدث؛ لن يُنشر نص ياباني: {e.get('link', '')}")
         parts += [f"🎪 {title}",
-                  f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}", ""]
-    parts += [LINE, "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
+                  f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}",
+                  f"🔗 التفاصيل: {e['link']}", ""]
+    parts += [LINE, "تابعوا العربي سكاي لمعرفة مواعيد وأخبار أحداث اللعبة."]
     return "\n".join(parts)
 
 
@@ -575,8 +576,6 @@ def get_news(limit: int = 3) -> list[dict]:
     out: list[dict] = []
     skipped: list[str] = []
     for e in entries:
-        if len(out) >= limit:
-            break
         u = e["url"]
         if u in known or u.rstrip("/") in skip_urls:
             continue
@@ -615,13 +614,42 @@ def get_news(limit: int = 3) -> list[dict]:
     if skipped:
         state["seen"] = list(dict.fromkeys(state.get("seen", []) + skipped))
         save_state(NEWS_STATE, state)
-    return out
+    # اختيار تحريري ثابت: أولوية الموضوع أولاً، ثم تاريخ التحديث الأحدث.
+    out.sort(key=news_sort_key, reverse=True)
+    return out[:max(0, limit)]
+
+
+NEWS_PRIORITY_TERMS = (
+    ("アップデート", "パッチノート", "メンテナンス", "不具合修正"), 5,
+    ("コラボ", "新エリア", "新アイテム", "新機能"), 4,
+    ("季節", "イベント", "再訪", "精霊", "日々"), 3,
+)
+
+
+def news_priority(item: dict) -> int:
+    """درجة تحريرية ثابتة؛ لا تعتمد على العشوائية أو ترتيب وصول الصفحات."""
+    text = f"{item.get('title_jp', '')} {item.get('desc_jp', '')}"
+    for terms, score in NEWS_PRIORITY_TERMS:
+        if any(term in text for term in terms):
+            return score
+    return 1
+
+
+def news_sort_key(item: dict) -> tuple[int, str, str]:
+    """الأعلى أولوية أولاً، ثم الأحدث، ثم الرابط لكسر التعادل بشكل ثابت."""
+    return (news_priority(item), item.get("ts", ""), item.get("url", ""))
 
 
 def build_news_post(n: dict) -> str:
-    parts = ["📰 ⫷ خبـر وشـرح جديـد ⫸", LINE, "", f"**{n['title']}**", ""]
+    # قالب ثابت: عنوان، ملخص، تاريخ، ومصدر يمكن للقارئ الرجوع إليه.
+    parts = ["📰 ⫷ أخبار وتحديثات سكاي ⫸", LINE, "",
+             f"📌 {n['title']}", ""]
     if n.get("desc"):
-        parts += [n["desc"]]
+        parts += ["📝 ملخص الخبر:", n["desc"], ""]
+    if n.get("ts"):
+        parts += [f"📅 تاريخ التحديث: {n['ts'][:10]}"]
+    parts += ["🌐 المصدر: 9-bit.jp", f"🔗 قراءة التفاصيل: {n['url']}",
+              "", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
     return "\n".join(parts).strip()
 
 
