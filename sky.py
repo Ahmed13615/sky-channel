@@ -844,7 +844,7 @@ def main():
     ap.add_argument("--no-images", action="store_true", help="بدون تنزيل صور")
     ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
     ap.add_argument("--no-news", action="store_true", help="بدون نشر الأخبار والشروحات")
-    ap.add_argument("--force", action="store_true", help="انشر حتى لو تاريخ المصدر قديم")
+    ap.add_argument("--force", action="store_true", help="تجاوز منع تكرار اليوم فقط مع إبقاء فحص حداثة المصدر")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
     ap.add_argument("--wait", type=int, default=0,
                     help="ثواني انتظار بيانات اليوم الطازجة (إعادة محاولة كل دقيقة)")
@@ -929,24 +929,24 @@ def main():
             album = album[:10]
             r = tg_send_media_group(album, head, token, channel)
             ids = [m["message_id"] for m in r.get("result", [])] if r.get("ok") else []
-            publish_ok = bool(r.get("ok")) and len(ids) == len(album)
+            publish_ok = tg_message_ok(r) and len(ids) == len(album) and all(isinstance(x, int) for x in ids)
             print("نُشر (ألبوم):", ids, "ok=", publish_ok, file=sys.stderr)
             if publish_ok and tail:
                 if shard_img and u16(tail) <= CAPTION_MAX:
                     r2 = tg_send_photo(shard_img, tail, token, channel)
-                    publish_ok = bool(r2.get("ok"))
+                    publish_ok = tg_message_ok(r2)
                     print("نُشر (الشظايا بصورة):",
                           r2.get("result", {}).get("message_id"), "ok=", publish_ok,
                           file=sys.stderr)
                 else:
                     r2 = tg_send(tail, token, channel)
-                    publish_ok = bool(r2.get("ok"))
+                    publish_ok = tg_message_ok(r2)
                     print("نُشر (تكملة الشظايا):",
                           r2.get("result", {}).get("message_id"), "ok=", publish_ok,
                           file=sys.stderr)
                     if publish_ok and shard_img:
                         r3 = tg_send_photo(shard_img, "", token, channel)
-                        publish_ok = bool(r3.get("ok"))
+                        publish_ok = tg_message_ok(r3)
         elif shard_img:
             r = tg_send(post, token, channel)
             publish_ok = bool(r.get("ok"))
