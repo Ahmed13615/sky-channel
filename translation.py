@@ -412,14 +412,14 @@ def contains_japanese(text: str) -> bool:
     return bool(re.search(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", text or ""))
 
 
-def _google_request(text: str, host: str) -> str:
+def _google_request(text: str, host: str, source_lang: str = "ja") -> str:
     global _last_request_at
     # A small global delay reduces bursts when several daily tasks are translated.
     wait = _MIN_REQUEST_INTERVAL - (time.monotonic() - _last_request_at)
     if wait > 0:
         time.sleep(wait)
     query = urllib.parse.urlencode({
-        "client": "gtx", "sl": "ja", "tl": "ar", "dt": "t", "q": text
+        "client": "gtx", "sl": source_lang, "tl": "ar", "dt": "t", "q": text
     })
     url = f"https://{host}/translate_a/single?{query}"
     request = urllib.request.Request(url, headers={
@@ -478,6 +478,64 @@ def _request_translation(text: str) -> str:
 
 
 @lru_cache(maxsize=512)
+
+
+
+def _request_translation_auto(text: str) -> str:
+    """Translate English/auto-detected official announcements to Arabic."""
+    global _rate_limited_until
+    if time.monotonic() < _rate_limited_until:
+        raise RuntimeError("Google translation is temporarily rate-limited; skipping requests during cooldown")
+    errors: list[str] = []
+    hosts = ("translate.googleapis.com", "translate.google.com")
+    for index, host in enumerate(hosts):
+        try:
+            return _google_request(text, host, source_lang="auto")
+        except urllib.error.HTTPError as exc:
+            errors.append(f"{host}: HTTP {exc.code}")
+            if exc.code == 429:
+                retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+                try:
+                    delay = min(30.0, max(5.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = 12.0
+                if index == 0:
+                    time.sleep(delay)
+                    continue
+                _rate_limited_until = time.monotonic() + 90.0
+                break
+            if index == 0:
+                time.sleep(1.5)
+                continue
+            break
+        except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError) as exc:
+            errors.append(f"{host}: {exc}")
+            if index == 0:
+                time.sleep(1.5)
+    raise RuntimeError("; ".join(errors[-2:]))
+
+
+@lru_cache(maxsize=256)
+def _translate_auto_cached(source: str) -> str | None:
+    try:
+        translated = _request_translation_auto(source)
+        translated = re.sub(r"[ \\t]+", " ", translated).strip()
+        if not translated or translated == source or contains_japanese(translated):
+            raise ValueError("Translation failed quality checks")
+        return translated
+    except Exception as exc:
+        print(f"تعذّرت ترجمة الإعلان الرسمي: {exc}", file=sys.stderr)
+        return None
+
+
+def translate_to_ar(text: str | None) -> str | None:
+    """Translate official English/auto-detected text to Arabic."""
+    source = (text or "").strip()
+    if not source:
+        return None
+    return _translate_auto_cached(source)
+
+
 def _translate_cached(source: str) -> str | None:
     protected, replacements = _protect_terms(source)
     try:
