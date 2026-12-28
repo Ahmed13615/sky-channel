@@ -1210,7 +1210,9 @@ def main():
     if already and "tasks" not in daily_posts(today_key):
         mark_daily_published(today_key, "tasks")
 
-    task_allowed = (not already and not pre_reset
+    publish_hour = datetime.now(MECCA).hour
+    # المهام والشظايا مخصصة لموعد الظهر فقط، مع محاولات الإعادة في الساعة نفسها.
+    task_allowed = (publish_hour == 12 and not already and not pre_reset
                     and can_publish_daily(today_key, "tasks"))
     if not task_allowed and not args.dry_run:
         print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
@@ -1226,7 +1228,8 @@ def main():
     images = (quest_imgs or fallback)[:10]
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
 
-    evs = [] if args.no_events else active_events(get_events())
+    # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
+    evs = [] if args.no_events or publish_hour != 17 else active_events(get_events())
     ev_post = ""
     if evs:
         try:
@@ -1235,7 +1238,8 @@ def main():
             print("تأجيل منشور الأحداث بسبب الترجمة:", e, file=sys.stderr)
             evs = []
 
-    news = [] if args.no_news else get_news(limit=1)
+    # الأخبار تُنشر في موعدها الليلي فقط.
+    news = [] if args.no_news or publish_hour != 21 else get_news(limit=1)
 
     if args.dry_run:
         if task_allowed:
