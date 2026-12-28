@@ -43,6 +43,7 @@ class OfficialNewsSourceTests(unittest.TestCase):
         parsed = sky.parse_helpshift_entries(page)
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["title_source"], "Update 35.5 - November 24, 2026")
+        self.assertEqual(parsed[0]["desc_source"], "Greetings, Adventurers! Patch details follow")
         self.assertIn("/articles/123-update-35-5", parsed[0]["url"])
         self.assertIn("2026-11-24", parsed[0]["ts"])
 
