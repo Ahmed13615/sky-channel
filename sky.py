@@ -125,19 +125,29 @@ def parse_quests(page: str) -> dict:
 
 # ---------- shards ----------
 def parse_shards(page: str) -> dict:
-    out = {"none": True, "found": False, "place_jp": None, "kind_jp": None,
-           "reward_jp": None, "times_jp": [], "range_jp": ""}
+    out = {"none": True, "found": False, "place_jp": None, "place_url": None,
+           "kind_jp": None, "reward_jp": None, "times_jp": [], "range_jp": ""}
     tbl = block_after(page, "今日の『闇の破片』の場所と報酬")
     if tbl:
-        for cells in table_rows(tbl):
-            if len(cells) == 1:
-                out["range_jp"] = cells[0][1]
+        for raw_row in re.findall(r"<tr[^>]*>(.*?)</tr>", tbl, flags=re.S):
+            cells = table_rows("<table><tr>" + raw_row + "</tr></table>")
+            if not cells:
                 continue
-            if len(cells) < 2:
+            row = cells[0]
+            if len(row) == 1:
+                out["range_jp"] = row[0][1]
                 continue
-            k, v = cells[0][1], cells[1][1]
+            if len(row) < 2:
+                continue
+            k, v = row[0][1], row[1][1]
+            raw_cells = re.findall(r"<(?:th|td)[^>]*>(.*?)</(?:th|td)>", raw_row, flags=re.S)
             if "場所" in k:
                 out["place_jp"] = v
+                if len(raw_cells) > 1:
+                    link = re.search(r'href=["\\'](https://(?:www\\.)?9-bit\\.jp/skygold/\\d+/?)[\\'"]',
+                                     raw_cells[1], flags=re.I)
+                    if link:
+                        out["place_url"] = link.group(1).replace("www.9-bit.jp", "9-bit.jp")
             elif "種類" in k:
                 out["kind_jp"] = v
             elif "報酬" in k:
@@ -219,6 +229,34 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
         time.sleep(60)
 
 
+def parse_shard_route(page: str) -> list[str]:
+    """Extract only explicit, location-specific directions from a 9-bit area guide."""
+    out = []
+    for raw in re.findall(r"<p[^>]*>(.*?)</p>", page, flags=re.S):
+        text = clean(raw).lstrip("▲").strip()
+        if not text:
+            continue
+        if any(mark in text for mark in ("エリアに入ったら", "エリアに着いたら", "奥の方まで進む",
+                                         "入口の前", "付近まで進")):
+            if text not in out:
+                out.append(text)
+    return out[:3]
+
+
+def enrich_shard_route(shard: dict) -> dict:
+    """Load the exact-area guide linked by the daily shard page, if available."""
+    url = shard.get("place_url")
+    if not url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", url):
+        return shard
+    try:
+        shard["route_jp"] = parse_shard_route(fetch(url, tries=1))
+        if shard["route_jp"]:
+            shard["route_url"] = url
+    except Exception as exc:
+        print("تعذّر جلب دليل مسار الشظية:", exc, file=sys.stderr)
+    return shard
+
+
 def get_shards(wait: int = 0) -> dict:
     """الشظايا: الرابط المباشر، ثم اكتشافه، ثم نسخة اليوم. فشل الكل = unknown مو «لا يوجد»."""
     deadline = time.time() + wait
@@ -233,6 +271,7 @@ def get_shards(wait: int = 0) -> dict:
                 continue
             seen = True
             if same_day_jst(s.get("range_jp")) or s["times_jp"]:
+                s = enrich_shard_route(s)
                 save_cache("shards", s)
                 return s
             if s["none"] and s.get("found") and not s.get("range_jp"):
@@ -243,6 +282,9 @@ def get_shards(wait: int = 0) -> dict:
         cached = load_cache("shards")
         if cached:
             print("استُخدمت نسخة اليوم المحفوظة (الشظايا)", file=sys.stderr)
+            if not cached.get("route_jp"):
+                cached = enrich_shard_route(cached)
+                save_cache("shards", cached)
             return cached
         if seen or time.time() >= deadline:
             return {"none": False, "unknown": True, "place_jp": None, "kind_jp": None,
@@ -860,6 +902,35 @@ NUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"]
 QNUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
 
 
+def shard_reward_text(shard: dict) -> str:
+    """Return a grounded reward estimate; never invent a precise value for unknown areas."""
+    kind = shard.get("kind_jp") or ""
+    place = (shard.get("place_jp") or "").split(">")[-1]
+    place = re.sub(r"\\s+", "", place)
+    if "黒" in kind:
+        return "1–2 شمعة عادية (بحسب مستوى شريط الشموع لديك)"
+    if "赤" in kind:
+        rewards = {
+            "洞窟": "2 شمعة نجمة",
+            "墓所": "2 شمعة نجمة",
+            "鳥の巣": "2.5 شمعة نجمة",
+            "森の庭": "2.5 شمعة نجمة",
+            "夢見の町": "2.5 شمعة نجمة",
+            "カニの原": "2.5 شمعة نجمة",
+            "隠者の峠": "3.5 شمعة نجمة",
+            "楽園の島々": "3.5 شمعة نجمة",
+            "高台広場": "3.5 شمعة نجمة",
+            "ツリーハウス": "3.5 شمعة نجمة",
+            "海月の入り江": "3.5 شمعة نجمة",
+            "忘れられた方舟": "3.5 شمعة نجمة",
+        }
+        for key, value in rewards.items():
+            if key in place:
+                return value
+        return "من 2 إلى 3.5 شمعة نجمة حسب موقع الشظية؛ العدد الدقيق غير مؤكد"
+    return "نوع المكافأة غير مؤكد من المصدر"
+
+
 def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     realm = realm_ar(q["realm_jp"])
     tasks = [translate_quest(x["jp"]) for x in q["quests"]]
@@ -897,8 +968,11 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     else:
         color = "أسود ⚫"
         note = "🔻 الشظية السوداء تعطيك شموع عادية فقط."
-    reward = tr(s["reward_jp"]) or "شموع"
+    reward = shard_reward_text(s)
     tm = shard_windows(s["times_jp"])
+    route_steps = [tr(step) for step in (s.get("route_jp") or [])]
+    route_steps = [step for step in route_steps if step]
+    route_url = s.get("route_url")
 
     parts += ["🖤⚫ ⫷ الشــــظايا اليــوم ⫸ ⚫🖤", LINE, "",
               f"🌍 العالم: {s_realm}",
@@ -910,11 +984,13 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         parts.append(f"{QNUM[i]} {t}")
     parts += ["",
               LINE, "🧭 ⫷ طـريـقــة الـوصــــول ⫸", LINE, "",
-              f"1. قبل الوقت بعشر دقايق روح لبوابة {s_realm}.",
-              "2. انتظر لما تحمرّ السماء وتنزل الشظية.",
-              # «داخل المعبد» / «أمام المعبد» لا تصلح معها كلمة «منطقة»
-              f"3. افتح الخريطة و{'روح' if place.split()[0] in ('داخل', 'أمام', 'أسفل', 'قمة') else 'روح لمنطقة'} {place}.",
-              "4. احرق النباتات السوداء حول الشظية وأكمل النشاط.",
+              f"1. ادخل من بوابة {s_realm} في الديار.",
+              "2. اتبع علامة الشظية فوق البوابة، ثم اتجه إلى المنطقة المحددة.",
+              *([f"{i}. {step}" for i, step in enumerate(route_steps, start=3)]
+                if route_steps else
+                [f"3. الموقع المحدد: {place}. لا يتوفر في المصدر مسار داخلي أدق لهذا الموقع؛ اتبع علامة الشظية داخل المنطقة."]),
+              "4. احرق النباتات المظلمة وأكمل النشاط لاستلام المكافأة.",
+              *([f"🔗 دليل الوصول التفصيلي: {route_url}"] if route_url else []),
               "",
               note,
               "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
