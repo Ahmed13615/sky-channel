@@ -65,6 +65,7 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertNotIn("精霊", protected)
 
     def test_rate_limit_honors_retry_after_and_uses_fallback_host(self):
+        translation._rate_limited_until = 0.0
         headers = Message()
         headers['Retry-After'] = '7'
         limited = urllib.error.HTTPError('https://translate.googleapis.com', 429, 'Too Many Requests', headers, None)
@@ -76,6 +77,7 @@ class TranslationGlossaryTests(unittest.TestCase):
         self.assertEqual(request.call_args_list[1].args[1], 'translate.google.com')
 
     def test_rate_limit_does_not_trigger_many_rapid_retries(self):
+        translation._rate_limited_until = 0.0
         headers = Message()
         limited = urllib.error.HTTPError('https://translate.googleapis.com', 429, 'Too Many Requests', headers, None)
         with patch.object(translation, '_google_request', side_effect=[limited, limited]) as request, patch.object(translation.time, 'sleep') as sleep:
