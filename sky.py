@@ -922,8 +922,10 @@ def main():
         quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
     else:
         quest_imgs, shard_img = [], None
-    fallback = sorted(str(p) for p in Path(os.environ.get("TG_IMAGES", "").strip() or ".").glob("*.jpg")) \\
+    fallback = (
+        sorted(str(p) for p in Path(os.environ["TG_IMAGES"].strip()).glob("*.jpg"))
         if os.environ.get("TG_IMAGES", "").strip() else []
+    )
     images = (quest_imgs or fallback)[:10]
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
 
@@ -940,12 +942,12 @@ def main():
 
     if args.dry_run:
         if task_allowed:
-            print("\\n=== منشور المهام والشظايا (1 منشور) ===\\n" + post)
+            print("\n=== منشور المهام والشظايا (1 منشور) ===\\n" + post)
         if ev_post:
-            print("\\n=== منشور الأحداث (1 منشور) ===\\n" + ev_post)
+            print("\n=== منشور الأحداث (1 منشور) ===\\n" + ev_post)
         for n in news[:1]:
-            print("\\n=== منشور الخبر (1 منشور) ===\\n" + build_news_post(n))
-        print(f"\\nالحد اليومي: {MAX_DAILY_POSTS} منشورات؛ المنشورات المرشحة لا تتجاوز ثلاثة.")
+            print("\n=== منشور الخبر (1 منشور) ===\\n" + build_news_post(n))
+        print(f"\nالحد اليومي: {MAX_DAILY_POSTS} منشورات؛ المنشورات المرشحة لا تتجاوز ثلاثة.")
         return
 
     if not (token and channel):
@@ -994,7 +996,7 @@ def main():
         if can_publish_daily(today_key, "news"):
             img = None
             if n.get("img"):
-                slug = re.sub(r"\\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
+                slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
                 img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
             if not img:
                 print("خبر بلا صورة — ما نُشر:", n["url"], file=sys.stderr)
