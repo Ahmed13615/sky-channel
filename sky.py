@@ -929,7 +929,7 @@ def main():
             album = album[:10]
             r = tg_send_media_group(album, head, token, channel)
             ids = [m["message_id"] for m in r.get("result", [])] if r.get("ok") else []
-            publish_ok = tg_message_ok(r) and len(ids) == len(album) and all(isinstance(x, int) for x in ids)
+            publish_ok = bool(r.get("ok")) and len(ids) == len(album) and all(isinstance(x, int) for x in ids)
             print("نُشر (ألبوم):", ids, "ok=", publish_ok, file=sys.stderr)
             if publish_ok and tail:
                 if shard_img and u16(tail) <= CAPTION_MAX:
@@ -949,7 +949,7 @@ def main():
                         publish_ok = tg_message_ok(r3)
         elif shard_img:
             r = tg_send(post, token, channel)
-            publish_ok = bool(r.get("ok"))
+            publish_ok = tg_message_ok(r)
             print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
             if publish_ok:
                 r2 = tg_send_photo(shard_img, "", token, channel)
