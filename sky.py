@@ -462,6 +462,28 @@ def save_state(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+# ---------- daily publication limit ----------
+DAILY_STATE = BASE / "state" / "daily_posts.json"
+MAX_DAILY_POSTS = 3
+
+
+def daily_posts(day: str) -> list[str]:
+    state = load_state(DAILY_STATE)
+    return list(state.get("published", [])) if state.get("day") == day else []
+
+
+def can_publish_daily(day: str, slot: str) -> bool:
+    published = daily_posts(day)
+    return slot not in published and len(published) < MAX_DAILY_POSTS
+
+
+def mark_daily_published(day: str, slot: str) -> None:
+    published = daily_posts(day)
+    if slot not in published and len(published) < MAX_DAILY_POSTS:
+        published.append(slot)
+        save_state(DAILY_STATE, {"day": day, "published": published})
+
+
 # ---------- news ----------
 NEWS_STATE = BASE / "state" / "news.json"
 NEWS_SITEMAPS = (
@@ -876,25 +898,31 @@ def main():
     if missing:
         print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
 
-    # منشور اليوم ينشر مرة وحدة بس — كرونات الاحتياط ما تعيد النشر
+    # حد موحّد: ثلاثة منشورات كحد أقصى في يوم بغداد، حتى مع تشغيل كرونات الاحتياط.
     today_key = datetime.now(MECCA).strftime("%Y-%m-%d")
     already = (not args.force) and load_state(PUB_STATE).get("day") == today_key
     if already and not args.dry_run:
-        print("منشور اليوم منشور مسبقاً — ما نعيد", file=sys.stderr)
+        print("منشور المهام لليوم منشور مسبقاً — لن نعيده", file=sys.stderr)
 
-    # قبل ريست اللعبة (11:00 بغداد = 17:00 اليابان) بيانات اليوم الجديد ما نزلت بعد،
-    # فالمنشور يطلع مهام أمس. تشغيل متأخر جداً بعد منتصف الليل ما ينشر ويحجز اليوم.
+    # قبل ريست اللعبة (11:00 بغداد = 17:00 اليابان)، لا ننشر بيانات اليوم القديم.
     pre_reset = datetime.now(MECCA).hour < 11 and not args.force and not args.date
     if pre_reset and not args.dry_run:
-        print("قبل ريست اللعبة (11:00 بغداد) — ما ينشر منشور اليوم، ننتظر التشغيل الجاي",
-              file=sys.stderr)
-    skip_post = already or pre_reset
+        print("قبل ريست اللعبة (11:00 بغداد) — ننتظر التشغيل التالي", file=sys.stderr)
 
-    if skip_post and not args.dry_run:
-        quest_imgs, shard_img = [], None
-    else:
+    # مزامنة سجل الحد اليومي مع سجل المهام القديم إن كان منشور اليوم محفوظاً مسبقاً.
+    if already and "tasks" not in daily_posts(today_key):
+        mark_daily_published(today_key, "tasks")
+
+    task_allowed = (not already and not pre_reset
+                    and can_publish_daily(today_key, "tasks"))
+    if not task_allowed and not args.dry_run:
+        print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
+
+    if task_allowed or args.dry_run:
         quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
-    fallback = sorted(str(p) for p in Path(os.environ.get("TG_IMAGES", "").strip() or ".").glob("*.jpg")) \
+    else:
+        quest_imgs, shard_img = [], None
+    fallback = sorted(str(p) for p in Path(os.environ.get("TG_IMAGES", "").strip() or ".").glob("*.jpg")) \\
         if os.environ.get("TG_IMAGES", "").strip() else []
     images = (quest_imgs or fallback)[:10]
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
@@ -905,132 +933,89 @@ def main():
         try:
             ev_post = build_events_post(evs)
         except RuntimeError as e:
-            # فشل ترجمة الأحداث لا يمنع نشر المهام اليومية؛ تبقى الأحداث لإعادة المحاولة.
             print("تأجيل منشور الأحداث بسبب الترجمة:", e, file=sys.stderr)
             evs = []
 
-    news = [] if args.no_news else get_news()
+    news = [] if args.no_news else get_news(limit=1)
 
     if args.dry_run:
-        for p in images:
-            print("  صورة:", p, file=sys.stderr)
-        if shard_img:
-            print("  شظايا:", shard_img, file=sys.stderr)
+        if task_allowed:
+            print("\\n=== منشور المهام والشظايا (1 منشور) ===\\n" + post)
         if ev_post:
-            print("\n=== أحداث اليوم ===\n" + ev_post)
-        for n in news:
-            print("\n=== خبر جديد ===\n" + build_news_post(n))
+            print("\\n=== منشور الأحداث (1 منشور) ===\\n" + ev_post)
+        for n in news[:1]:
+            print("\\n=== منشور الخبر (1 منشور) ===\\n" + build_news_post(n))
+        print(f"\\nالحد اليومي: {MAX_DAILY_POSTS} منشورات؛ المنشورات المرشحة لا تتجاوز ثلاثة.")
         return
 
-    publish_ok = False
-    if skip_post:
-        pass  # منشور اليوم موجود — نكمل للأحداث والأخبار
-    elif token and channel:
-        if images:
-            head, tail = split_for_caption(post)
-            # النص قصير؟ خريطة الشظايا تنضم لنفس الألبوم
-            album = images if tail else (images + [shard_img] if shard_img else images)
-            album = album[:10]
-            r = tg_send_media_group(album, head, token, channel)
-            ids = [m["message_id"] for m in r.get("result", [])] if r.get("ok") else []
-            publish_ok = bool(r.get("ok")) and len(ids) == len(album) and all(isinstance(x, int) for x in ids)
-            print("نُشر (ألبوم):", ids, "ok=", publish_ok, file=sys.stderr)
-            if publish_ok and tail:
-                if shard_img and u16(tail) <= CAPTION_MAX:
-                    r2 = tg_send_photo(shard_img, tail, token, channel)
-                    publish_ok = tg_message_ok(r2)
-                    print("نُشر (الشظايا بصورة):",
-                          r2.get("result", {}).get("message_id"), "ok=", publish_ok,
-                          file=sys.stderr)
-                else:
-                    r2 = tg_send(tail, token, channel)
-                    publish_ok = tg_message_ok(r2)
-                    print("نُشر (تكملة الشظايا):",
-                          r2.get("result", {}).get("message_id"), "ok=", publish_ok,
-                          file=sys.stderr)
-                    if publish_ok and shard_img:
-                        r3 = tg_send_photo(shard_img, "", token, channel)
-                        publish_ok = tg_message_ok(r3)
-        elif shard_img:
-            r = tg_send(post, token, channel)
-            publish_ok = tg_message_ok(r)
-            print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
-            if publish_ok:
-                r2 = tg_send_photo(shard_img, "", token, channel)
-                publish_ok = tg_message_ok(r2)
-        else:
-            r = tg_send(post, token, channel)
-            publish_ok = tg_message_ok(r)
-            print("نُشر:", publish_ok, r.get("result", {}).get("message_id"), file=sys.stderr)
-    else:
+    if not (token and channel):
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
+        sys.exit(1)
 
-    if token and channel and not skip_post:
-        if publish_ok:
-            save_state(PUB_STATE, {"day": today_key})
-            print("تم تأكيد نشر منشور اليوم وحفظ الحالة", file=sys.stderr)
+    # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
+    if task_allowed:
+        if images and u16(post) <= CAPTION_MAX:
+            r = tg_send_photo(images[0], post, token, channel)
         else:
-            msg = "⚠️ فشل تأكيد نشر مهام اليوم في تيليجرام؛ لم تُحفظ حالة النشر وستُعاد المحاولة في التشغيل القادم."
-            print(msg, file=sys.stderr)
+            r = tg_send(post, token, channel)
+        if not tg_message_ok(r):
+            print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
+        save_state(PUB_STATE, {"day": today_key})
+        mark_daily_published(today_key, "tasks")
+        print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
-    # الأحداث: ينشر بس أول ما يطلع حدث جديد أو يبدأ حدث (مرة وحدة لكل حدث)
+    # المنشور الثاني: الأحداث النشطة مجتمعة في رسالة واحدة.
     if evs:
         keys = [f"{e['link']}|{e['start']:%Y-%m-%d}" for e in evs]
         state = load_state(EV_STATE)
         posted = state.get("posted", [])
         fresh = [k for k in keys if k not in posted]
-        if fresh:
-            if not (token and channel):
-                print("⚠️ تعذّر نشر الأحداث: إعدادات تيليجرام غير متوفرة.", file=sys.stderr)
-                sys.exit(1)
+        if fresh and can_publish_daily(today_key, "events"):
             if u16(ev_post) > 4096:
-                print("⚠️ نص الأحداث يتجاوز حد تيليجرام؛ لم تُسجّل الأحداث كمنشورة.", file=sys.stderr)
+                print("نص الأحداث يتجاوز حد تيليجرام؛ لم تُسجّل الأحداث كمنشورة.", file=sys.stderr)
                 sys.exit(1)
             r = tg_send(ev_post, token, channel)
             if not tg_message_ok(r):
-                print("⚠️ فشل تأكيد إرسال الأحداث؛ ستُعاد المحاولة في التشغيل القادم.", file=sys.stderr)
+                print("فشل تأكيد منشور الأحداث؛ ستُعاد المحاولة.", file=sys.stderr)
                 sys.exit(1)
             state["posted"] = list(dict.fromkeys(posted + fresh))
             save_state(EV_STATE, state)
+            mark_daily_published(today_key, "events")
             print("تأكد نشر الأحداث:", r["result"]["message_id"], file=sys.stderr)
+        elif fresh:
+            print("تأجيل الأحداث: وصلنا إلى الحد اليومي البالغ ثلاثة منشورات.", file=sys.stderr)
         else:
             print("الأحداث: ما في جديد", file=sys.stderr)
 
-    # الأخبار والشروحات: منشور لكل مقال جديد — مرة وحدة، بصورة المقال نفسها
+    # المنشور الثالث: خبر واحد كحد أقصى في اليوم.
     if news:
-        sent: list[dict] = []
-        for n in news:
+        n = news[0]
+        if can_publish_daily(today_key, "news"):
             img = None
             if n.get("img"):
-                slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
+                slug = re.sub(r"\\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
                 img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
             if not img:
                 print("خبر بلا صورة — ما نُشر:", n["url"], file=sys.stderr)
-                continue
-            text = build_news_post(n)
-            if not (token and channel):
-                print("⚠️ لا يمكن تسجيل الخبر كمنشور قبل تأكيد إرساله إلى تيليجرام.", file=sys.stderr)
-                sys.exit(1)
-            # خبر واحد = طلب إرسال واحد؛ نقص الوصف عند الحاجة بدلاً من إرسال نص وصورة
-            # في طلبين منفصلين قد ينجح أحدهما ويفشل الآخر.
-            if u16(text) > CAPTION_MAX:
-                while text and u16(text) > CAPTION_MAX:
-                    text = text[:-1]
-                text = text.rsplit(" ", 1)[0].rstrip()
-            r = tg_send_photo(str(img), text, token, channel)
-            ok = tg_message_ok(r)
-            print("تأكيد نشر الخبر:", n["url"], ok,
-                  r.get("result", {}).get("message_id"), file=sys.stderr)
-            if ok:
-                sent.append(n)
             else:
-                print("⚠️ فشل نشر الخبر؛ لم يُسجّل كمقروء وسيُعاد لاحقاً.", file=sys.stderr)
-                sys.exit(1)
-        if sent:
-            note_news(sent)
-    else:
-        print("الأخبار: ما في جديد", file=sys.stderr)
+                text = build_news_post(n)
+                if u16(text) > CAPTION_MAX:
+                    while text and u16(text) > CAPTION_MAX:
+                        text = text[:-1]
+                    text = text.rsplit(" ", 1)[0].rstrip()
+                r = tg_send_photo(str(img), text, token, channel)
+                if not tg_message_ok(r):
+                    print("فشل تأكيد نشر الخبر؛ لم يُسجّل كمقروء.", file=sys.stderr)
+                    sys.exit(1)
+                note_news([n])
+                mark_daily_published(today_key, "news")
+                print("تأكد نشر الخبر:", n["url"], r["result"]["message_id"], file=sys.stderr)
+        else:
+            print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
+
+    published_today = daily_posts(today_key)
+    print(f"إجمالي منشورات اليوم المؤكدة: {len(published_today)}/{MAX_DAILY_POSTS}", file=sys.stderr)
 
 
 
