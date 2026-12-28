@@ -426,8 +426,8 @@ def get_events() -> list[dict]:
     try:
         page = fetch(EVENTS_URL)
     except Exception as e:
-        print("تعذّر جلب الأحداث:", e, file=sys.stderr)
-        return out
+        print("تعذّر جلب الأحداث؛ أوقف النشر لإعادة المحاولة:", e, file=sys.stderr)
+        raise RuntimeError("تعذّر التحقق من مصدر الأحداث") from e
     for row in re.findall(r"<tr>(.*?)</tr>", page, re.S):
         a = re.search(r'<a href="(https://9-bit\.jp/skygold/[^"]+)">([^<]+)</a>', row)
         p = re.search(r'(\d{4}年\d{1,2}月\d{1,2}日[〜～~]\d{1,2}月\d{1,2}日)', row)
@@ -496,9 +496,11 @@ def _news_jp(t: str) -> str:
 def sitemap_entries() -> list[dict]:
     """كل مقالات الموقع من خرائط الموقع، مرتّبة من الأحدث."""
     out, seen = [], set()
+    successful_sitemaps = 0
     for sm in NEWS_SITEMAPS:
         try:
             page = fetch(sm)
+            successful_sitemaps += 1
         except Exception as e:
             print("تعذّر جلب خريطة المقالات:", e, file=sys.stderr)
             continue
@@ -512,6 +514,8 @@ def sitemap_entries() -> list[dict]:
                 continue
             seen.add(u)
             out.append({"url": u, "lastmod": lm.group(1) if lm else ""})
+    if successful_sitemaps == 0:
+        raise RuntimeError("تعذّر الوصول إلى جميع خرائط الأخبار؛ لن نعتبر ذلك عدم وجود أخبار")
     out.sort(key=lambda x: x["lastmod"], reverse=True)
     return out
 
