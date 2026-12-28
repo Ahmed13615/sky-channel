@@ -580,7 +580,7 @@ def get_news(limit: int = 3) -> list[dict]:
             skipped.append(u)
             continue
         if not m["img"]:
-            skipped.append(u)  # بلا صورة يعني بلا منشور
+            # لا نعلّم المقال كمقروء إذا تعذّر استخراج صورته؛ نعيد المحاولة لاحقاً.
             continue
         m["title"] = tr(m["title_jp"]) or m["title_jp"]
         m["desc"] = (tr(m["desc_jp"][:500]) or "").strip() if m["desc_jp"] else ""
@@ -724,6 +724,12 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
 
 
 # ---------- telegram ----------
+def tg_message_ok(response: dict) -> bool:
+    """نجاح Telegram يتطلب ok=true ومعرّف رسالة فعلياً."""
+    result = response.get("result")
+    return bool(response.get("ok")) and isinstance(result, dict) and bool(result.get("message_id"))
+
+
 def tg_send(text: str, token: str, chat: str) -> dict:
     data = urllib.parse.urlencode({
         "chat_id": chat,
@@ -849,21 +855,24 @@ def main():
     # أضف اسم القناة في GitHub Secrets باسم TG_CHANNEL؛ الافتراضي قناة العربي سكاي
     channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
-    q, src = get_quests(wait=args.wait, force=args.force)
+    # --force يتجاوز منع التكرار فقط؛ لا يسمح أبداً بقبول بيانات يوم قديم.
+    q, src = get_quests(wait=args.wait, force=False)
     if not q:
-        msg = "⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي."
-        print(msg, file=sys.stderr)
+        print("⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي.", file=sys.stderr)
         sys.exit(1)
-    if args.force and not same_day_jst(q.get("start")):
-        print(f"⚠️ --force: بيانات {q.get('start')} ({src})", file=sys.stderr)
     if len(q["quests"]) != 4:
-        print(f"تحذير: عدد المهام {len(q['quests'])} بدل 4", file=sys.stderr)
+        print(f"⚠️ عدد المهام غير مكتمل: {len(q['quests'])} من 4 — أوقف النشر لتجنب معلومات ناقصة.", file=sys.stderr)
+        sys.exit(1)
 
     s = get_shards(wait=args.wait)
     if s.get("unknown"):
-        print("تعذّر جلب الشظايا من كل المصادر", file=sys.stderr)
+        print("⚠️ بيانات الشظايا غير مؤكدة؛ أوقف النشر بدلاً من نشر معلومة ناقصة أو قديمة.", file=sys.stderr)
+        sys.exit(1)
 
     post, missing = build_post(q, s)
+    if missing:
+        print("⚠️ تعذّرت ترجمة مهمة أو أكثر؛ أوقف النشر حتى لا تظهر ترجمة ناقصة.", file=sys.stderr)
+        sys.exit(1)
     day = args.date or datetime.now(MECCA).strftime("%Y-%m-%d")
 
     print(post)
@@ -968,14 +977,19 @@ def main():
         posted = state.get("posted", [])
         fresh = [k for k in keys if k not in posted]
         if fresh:
-            if token and channel:
-                if u16(ev_post) <= 4096:
-                    r = tg_send(ev_post, token, channel)
-                    print("نُشرت الأحداث:", r.get("result", {}).get("message_id"), file=sys.stderr)
-                else:
-                    print("نص الأحداث طويل — ما نُشر", file=sys.stderr)
-            state["posted"] = list(dict.fromkeys(posted + keys))
+            if not (token and channel):
+                print("⚠️ تعذّر نشر الأحداث: إعدادات تيليجرام غير متوفرة.", file=sys.stderr)
+                sys.exit(1)
+            if u16(ev_post) > 4096:
+                print("⚠️ نص الأحداث يتجاوز حد تيليجرام؛ لم تُسجّل الأحداث كمنشورة.", file=sys.stderr)
+                sys.exit(1)
+            r = tg_send(ev_post, token, channel)
+            if not tg_message_ok(r):
+                print("⚠️ فشل تأكيد إرسال الأحداث؛ ستُعاد المحاولة في التشغيل القادم.", file=sys.stderr)
+                sys.exit(1)
+            state["posted"] = list(dict.fromkeys(posted + fresh))
             save_state(EV_STATE, state)
+            print("تأكد نشر الأحداث:", r["result"]["message_id"], file=sys.stderr)
         else:
             print("الأحداث: ما في جديد", file=sys.stderr)
 
@@ -992,18 +1006,23 @@ def main():
                 continue
             text = build_news_post(n)
             if not (token and channel):
-                sent.append(n)
-                continue
-            if u16(text) <= CAPTION_MAX:
-                r = tg_send_photo(str(img), text, token, channel)
-            else:
-                r = tg_send(text, token, channel)
-                tg_send_photo(str(img), "", token, channel)
-            ok = r.get("ok")
-            print("نُشر خبر:", n["url"], ok,
+                print("⚠️ لا يمكن تسجيل الخبر كمنشور قبل تأكيد إرساله إلى تيليجرام.", file=sys.stderr)
+                sys.exit(1)
+            # خبر واحد = طلب إرسال واحد؛ نقص الوصف عند الحاجة بدلاً من إرسال نص وصورة
+            # في طلبين منفصلين قد ينجح أحدهما ويفشل الآخر.
+            if u16(text) > CAPTION_MAX:
+                while text and u16(text) > CAPTION_MAX:
+                    text = text[:-1]
+                text = text.rsplit(" ", 1)[0].rstrip()
+            r = tg_send_photo(str(img), text, token, channel)
+            ok = tg_message_ok(r)
+            print("تأكيد نشر الخبر:", n["url"], ok,
                   r.get("result", {}).get("message_id"), file=sys.stderr)
             if ok:
                 sent.append(n)
+            else:
+                print("⚠️ فشل نشر الخبر؛ لم يُسجّل كمقروء وسيُعاد لاحقاً.", file=sys.stderr)
+                sys.exit(1)
         if sent:
             note_news(sent)
     else:
