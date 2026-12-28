@@ -122,6 +122,42 @@ def parse_quests(page: str) -> dict:
             out["quests"].append({"id": a.group(1), "jp": clean(a.group(2))})
     return out
 
+def parse_quest_location(page: str) -> str | None:
+    """Extract an explicit area from a quest guide; never infer it from the quest title."""
+    labels = ("発生エリア", "発生場所", "対象エリア", "対象場所", "エリア", "場所", "マップ")
+    for cells in table_rows(page):
+        if len(cells) < 2:
+            continue
+        key, value = cells[0][1], cells[1][1]
+        if any(label == key or label in key for label in labels):
+            value = re.sub(r"^(?:エリア|場所|マップ)[:：]?\\s*", "", value).strip()
+            if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
+                return value
+    # Some guide pages use definition lists rather than tables.
+    for match in re.finditer(r"<(?:dt|strong)[^>]*>(.*?)</(?:dt|strong)>\\s*<(?:dd|p)[^>]*>(.*?)</(?:dd|p)>", page, flags=re.S):
+        key, value = clean(match.group(1)), clean(match.group(2))
+        if any(label == key or label in key for label in labels):
+            if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
+                return value
+    return None
+
+
+def enrich_quest_locations(q: dict) -> dict:
+    """Fetch each linked quest guide and attach only source-confirmed locations."""
+    for quest in q.get("quests", []):
+        if quest.get("location_jp"):
+            continue
+        url = f"https://9-bit.jp/skygold/{quest['id']}/"
+        try:
+            location = parse_quest_location(fetch(url, tries=1))
+            if location:
+                quest["location_jp"] = location
+                quest["location_url"] = url
+        except Exception as exc:
+            print(f"تعذّر جلب موقع المهمة {quest.get('id')}: {exc}", file=sys.stderr)
+    return q
+
+
 
 # ---------- shards ----------
 def parse_shards(page: str) -> dict:
@@ -217,12 +253,15 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
                 print(f"تعذّر {url}: {e}", file=sys.stderr)
                 continue
             if force or (len(q["quests"]) == 4 and same_day_jst(q.get("start"))):
+                q = enrich_quest_locations(q)
                 save_cache("quests", q)
                 return q, url
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
         cached = load_cache("quests")
         if cached:
             print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
+            cached = enrich_quest_locations(cached)
+            save_cache("quests", cached)
             return cached, "cache"
         if time.time() >= deadline:
             return None, ""
@@ -940,7 +979,8 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
 
     parts = [f"✨🖤⫷ المهــــام اليــوميــــة في {realm} ⫸🖤✨", LINE, ""]
     for i, t in enumerate(tasks):
-        loc = t["location"] or realm
+        loc_jp = q["quests"][i].get("location_jp")
+        loc = area_ar(loc_jp) if loc_jp else "غير محدد في المصدر"
         parts += [f"🌟 المهمة {QNUM[i]}  ", f"➤ {t['emoji']} {t['text']}", f"_📍 الموقع: {loc}_", ""]
 
     parts.append(LINE)
