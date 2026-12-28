@@ -130,11 +130,11 @@ def parse_quest_location(page: str) -> str | None:
             continue
         key, value = cells[0][1], cells[1][1]
         if any(label == key or label in key for label in labels):
-            value = re.sub(r"^(?:エリア|場所|マップ)[:：]?\\s*", "", value).strip()
+            value = re.sub(r"^(?:エリア|場所|マップ)[:：]?\s*", "", value).strip()
             if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
                 return value
     # Some guide pages use definition lists rather than tables.
-    for match in re.finditer(r"<(?:dt|strong)[^>]*>(.*?)</(?:dt|strong)>\\s*<(?:dd|p)[^>]*>(.*?)</(?:dd|p)>", page, flags=re.S):
+    for match in re.finditer(r"<(?:dt|strong)[^>]*>(.*?)</(?:dt|strong)>\s*<(?:dd|p)[^>]*>(.*?)</(?:dd|p)>", page, flags=re.S):
         key, value = clean(match.group(1)), clean(match.group(2))
         if any(label == key or label in key for label in labels):
             if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
