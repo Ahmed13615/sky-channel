@@ -22,6 +22,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from translation import translate_jp_to_ar
+
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
 SHARD_URL = "https://9-bit.jp/skygold/23767/"
@@ -383,26 +385,9 @@ def translate_quest(jp: str) -> dict:
 
 
 # ---------- machine translation ----------
-def _google_tr(text: str) -> str | None:
-    q = urllib.parse.urlencode({"client": "gtx", "sl": "ja", "tl": "ar", "dt": "t", "q": text})
-    req = urllib.request.Request("https://translate.googleapis.com/translate_a/single?" + q,
-                                 headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        d = json.loads(r.read().decode())
-    out = "".join(x[0] for x in d[0] if x and x[0]).strip()
-    return out or None
-
-
 def tr(text: str | None) -> str | None:
-    """ترجمة ياباني إلى عربي مباشرة من Google Translate دون قاموس أو ذاكرة ترجمة."""
-    t = (text or "").strip()
-    if not t:
-        return None
-    try:
-        return _google_tr(t)
-    except Exception as e:
-        print("ترجمة Google فشلت:", e, file=sys.stderr)
-        return None
+    """ترجمة ياباني إلى عربي مع مصطلحات سكاي المحمية وإعادة المحاولة."""
+    return translate_jp_to_ar(text)
 
 
 # ---------- events ----------
@@ -456,7 +441,9 @@ def _ar_date(d) -> str:
 def build_events_post(evts: list[dict]) -> str:
     parts = ["🎉 ⫷ أحــــداث سكاي الحاليــة ⫸", LINE, ""]
     for e in evts:
-        title = tr(e["title_jp"]) or e["title_jp"]
+        title = tr(e["title_jp"])
+        if not title:
+            raise RuntimeError(f"تعذّرت ترجمة اسم الحدث؛ لن يُنشر نص ياباني: {e.get('link', '')}")
         parts += [f"🎪 {title}",
                   f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}", ""]
     parts += [LINE, "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
@@ -586,8 +573,14 @@ def get_news(limit: int = 3) -> list[dict]:
         if not m["img"]:
             # لا نعلّم المقال كمقروء إذا تعذّر استخراج صورته؛ نعيد المحاولة لاحقاً.
             continue
-        m["title"] = tr(m["title_jp"]) or m["title_jp"]
+        m["title"] = tr(m["title_jp"])
+        if not m["title"]:
+            # لا نعلّم الخبر كمقروء؛ نعيد المحاولة بعد إصلاح الترجمة أو المصدر.
+            print("عنوان الخبر لم يجتز فحص الترجمة؛ تأجيله:", u, file=sys.stderr)
+            continue
         m["desc"] = (tr(m["desc_jp"][:500]) or "").strip() if m["desc_jp"] else ""
+        if m["desc_jp"] and not m["desc"]:
+            print("تعذّرت ترجمة وصف الخبر؛ سيُنشر العنوان فقط:", u, file=sys.stderr)
         # شيل جملة «ارجع لهذه الصفحة» — حشو ما يفيد القارئ
         for boiler in ("يرجى الرجوع إلى هذه الصفحة", "يرجى الرجوع إلى هذا إذا",
                        "يرجى الرجوع إلى هذه", "يرجى الاطلاع على هذه"):
@@ -907,7 +900,14 @@ def main():
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
 
     evs = [] if args.no_events else active_events(get_events())
-    ev_post = build_events_post(evs) if evs else ""
+    ev_post = ""
+    if evs:
+        try:
+            ev_post = build_events_post(evs)
+        except RuntimeError as e:
+            # فشل ترجمة الأحداث لا يمنع نشر المهام اليومية؛ تبقى الأحداث لإعادة المحاولة.
+            print("تأجيل منشور الأحداث بسبب الترجمة:", e, file=sys.stderr)
+            evs = []
 
     news = [] if args.no_news else get_news()
 
