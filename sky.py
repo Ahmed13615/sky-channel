@@ -613,9 +613,16 @@ def parse_helpshift_entries(page: str) -> list[dict]:
     out, seen = [], set()
     pattern = r'<a\b[^>]*href=["\']([^"\']*/articles/[^"\']+)["\'][^>]*>(.*?)</a>'
     for href, label in re.findall(pattern, page, flags=re.I | re.S):
-        title = clean(label)
-        if not title or not re.search(r"\b(?:Update|Hotfix|Patch Notes)\b", title, re.I):
+        raw_title = clean(label)
+        if not raw_title or not re.search(r"\b(?:Update|Hotfix|Patch Notes)\b", raw_title, re.I):
             continue
+        months = ("January|February|March|April|May|June|July|August|"
+                  "September|October|November|December")
+        date_match = re.search(
+            rf"(?:{months})\s+\d{{1,2}}(?:st|nd|rd|th)?[,]?\s+\d{{4}}",
+            raw_title, re.I
+        )
+        title = raw_title[:date_match.end()].strip() if date_match else raw_title
         ts = _official_date_from_title(title)
         if not ts:
             continue
