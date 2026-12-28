@@ -19,6 +19,7 @@ from functools import lru_cache
 # Public Google web translation endpoint is rate-limited; serialize requests.
 _MIN_REQUEST_INTERVAL = 1.25
 _last_request_at = 0.0
+_rate_limited_until = 0.0
 
 
 # Curated Japanese -> Arabic terminology. Longer expressions are protected
@@ -287,6 +288,9 @@ def _google_request(text: str, host: str) -> str:
 
 def _request_translation(text: str) -> str:
     """Retry carefully, honoring HTTP 429 Retry-After instead of hammering endpoints."""
+    global _rate_limited_until
+    if time.monotonic() < _rate_limited_until:
+        raise RuntimeError("Google translation is temporarily rate-limited; skipping requests during cooldown")
     errors: list[str] = []
     hosts = ("translate.googleapis.com", "translate.google.com")
     for index, host in enumerate(hosts):
@@ -305,6 +309,7 @@ def _request_translation(text: str) -> str:
                 if index == 0:
                     time.sleep(delay)
                     continue
+                _rate_limited_until = time.monotonic() + 90.0
                 break
             if index == 0:
                 time.sleep(1.5)
