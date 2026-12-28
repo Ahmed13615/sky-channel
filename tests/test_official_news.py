@@ -47,6 +47,29 @@ class OfficialNewsSourceTests(unittest.TestCase):
         self.assertIn("/articles/123-update-35-5", parsed[0]["url"])
         self.assertIn("2026-11-24", parsed[0]["ts"])
 
+    def test_official_news_dedup_preserves_distinct_japanese_titles(self):
+        from unittest.mock import patch
+
+        steam = [
+            {"url": "https://steamcommunity.com/a", "title_source": "季節の発表",
+             "source": "إعلانات مطوري Sky على Steam"},
+            {"url": "https://steamcommunity.com/b", "title_source": "新しいアップデート",
+             "source": "إعلانات مطوري Sky على Steam"},
+            {"url": "https://steamcommunity.com/c", "title_source": "季節の発表",
+             "source": "إعلانات مطوري Sky على Steam"},
+        ]
+        with patch.object(sky, "fetch", side_effect=[
+            __import__("json").dumps({"appnews": {"newsitems": []}}),
+            '<a href="/articles/1">Patch Notes - November 24, 2026</a>',
+        ]), patch.object(sky, "parse_steam_news", return_value=steam):
+            entries = sky.official_news_entries()
+
+        self.assertEqual(
+            {item["title_source"] for item in entries},
+            {"季節の発表", "新しいアップデート", "Patch Notes - November 24, 2026"},
+        )
+        self.assertEqual(len(entries), 3)
+
     def test_official_updates_receive_higher_editorial_priority(self):
         official = {
             "title_source": "Hotfix 35.6",
