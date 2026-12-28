@@ -1,0 +1,61 @@
+import unittest
+from unittest.mock import patch
+
+import sky
+
+
+class DailyQuestLocationTests(unittest.TestCase):
+    def test_parse_explicit_area_from_guide_table(self):
+        page = """
+        <table><tr><th>発生エリア</th><td>草原 > 鳥の巣</td></tr></table>
+        """
+        self.assertEqual(sky.parse_quest_location(page), "草原 > 鳥の巣")
+
+    def test_parse_explicit_area_from_definition_list(self):
+        page = "<dl><dt>場所</dt><dd>雨林 > 地下洞窟</dd></dl>"
+        self.assertEqual(sky.parse_quest_location(page), "雨林 > 地下洞窟")
+
+    def test_unknown_or_generic_area_is_not_reported(self):
+        for value in ("不明", "全域", "各地", "なし"):
+            page = f"<table><tr><th>場所</th><td>{value}</td></tr></table>"
+            self.assertIsNone(sky.parse_quest_location(page))
+
+    def test_enrich_quest_locations_keeps_only_confirmed_source_data(self):
+        quests = {"quests": [
+            {"id": "123", "jp": "quest one"},
+            {"id": "456", "jp": "quest two"},
+        ]}
+        with patch("sky.fetch", side_effect=[
+            "<table><tr><th>エリア</th><td>峡谷 > 円形劇場</td></tr></table>",
+            "<html><p>No location details</p></html>",
+        ]) as mocked:
+            result = sky.enrich_quest_locations(quests)
+
+        self.assertEqual(result["quests"][0]["location_jp"], "峡谷 > 円形劇場")
+        self.assertEqual(result["quests"][0]["location_url"], "https://9-bit.jp/skygold/123/")
+        self.assertNotIn("location_jp", result["quests"][1])
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_post_does_not_replace_missing_location_with_general_realm(self):
+        q = {
+            "realm_jp": "草原",
+            "quests": [
+                {"id": "1", "jp": "task", "location_jp": "草原 > 鳥の巣"},
+                {"id": "2", "jp": "task"},
+                {"id": "3", "jp": "task"},
+                {"id": "4", "jp": "task"},
+            ],
+        }
+        shard = {"none": True}
+        translated = {"emoji": "🌟", "text": "مهمة تجريبية", "location": None}
+        with patch("sky.translate_quest", return_value=translated), patch(
+            "sky.area_ar", side_effect=lambda value: "المرج > عش الطيور"
+        ):
+            post, _ = sky.build_post(q, shard)
+
+        self.assertIn("الموقع: المرج > عش الطيور", post)
+        self.assertIn("الموقع: غير محدد في المصدر", post)
+
+
+if __name__ == "__main__":
+    unittest.main()
