@@ -656,7 +656,10 @@ def official_news_entries() -> list[dict]:
     # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم بعنوان متطابق.
     unique = {}
     for item in out:
-        key = re.sub(r"[^a-z0-9]+", "", item["title_source"].lower())
+        # Unicode-aware normalization keeps Japanese and other non-Latin titles distinct.
+        key = re.sub(r"[^\\w]+", "", item["title_source"].casefold(), flags=re.UNICODE)
+        if not key:
+            key = item["url"].rstrip("/").casefold()
         current = unique.get(key)
         if not current or "مركز دعم" in item["source"]:
             unique[key] = item
