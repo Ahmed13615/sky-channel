@@ -477,10 +477,6 @@ def _request_translation(text: str) -> str:
     raise RuntimeError("; ".join(errors[-2:]))
 
 
-@lru_cache(maxsize=512)
-
-
-
 def _request_translation_auto(text: str) -> str:
     """Translate English/auto-detected official announcements to Arabic."""
     global _rate_limited_until
@@ -536,6 +532,7 @@ def translate_to_ar(text: str | None) -> str | None:
     return _translate_auto_cached(source)
 
 
+@lru_cache(maxsize=512)
 def _translate_cached(source: str) -> str | None:
     protected, replacements = _protect_terms(source)
     try:
