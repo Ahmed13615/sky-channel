@@ -462,7 +462,7 @@ def translate_quest(jp: str) -> dict:
     if ar:
         return {"emoji": "🌟", "text": ar, "location": None, "matched": True, "mt": True}
     # لا نعرض النص الياباني عند تعذّر الترجمة؛ ننشر تنبيهاً عربياً ورابط المصدر.
-    return {"emoji": "🌟", "text": "تعذّرت الترجمة؛ راجع رابط المصدر", "location": None,
+    return {"emoji": "🌟", "text": "تعذّرت الترجمة", "location": None,
             "matched": False, "unknown": t}
 
 
@@ -528,7 +528,7 @@ def build_events_post(evts: list[dict]) -> str:
             raise RuntimeError(f"تعذّرت ترجمة اسم الحدث؛ لن يُنشر نص ياباني: {e.get('link', '')}")
         parts += [f"🎪 {title}",
                   f"📅 من {_ar_date(e['start'])} إلى {_ar_date(e['end'])}",
-                  f"🔗 التفاصيل: {e['link']}", ""]
+                  ""]
     parts += [LINE, "تابعوا العربي سكاي لمعرفة مواعيد وأخبار أحداث اللعبة."]
     return "\n".join(parts)
 
@@ -881,7 +881,7 @@ def build_news_post(n: dict) -> str:
     if n.get("ts"):
         parts += [f"📅 تاريخ النشر/التحديث: {n['ts'][:10]}"]
     parts += [f"🌐 المصدر: {n.get('source', '9-bit.jp')}",
-              f"🔗 قراءة التفاصيل: {n['url']}",
+ 
               "", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
     return "\n".join(parts).strip()
 
@@ -983,8 +983,6 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         loc_jp = q["quests"][i].get("location_jp")
         loc = area_ar(loc_jp) if loc_jp else "غير محدد في المصدر"
         parts += [f"🌟 المهمة {QNUM[i]}  ", f"➤ {t['emoji']} {t['text']}", f"_📍 الموقع: {loc}_"]
-        if t.get("unknown"):
-            parts.append(f"🔗 المصدر: https://9-bit.jp/skygold/{q['quests'][i]['id']}/")
         parts.append("")
 
     parts.append(LINE)
@@ -1036,7 +1034,6 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
                 if route_steps else
                 [f"3. الموقع المحدد: {place}. لا يتوفر في المصدر مسار داخلي أدق لهذا الموقع؛ اتبع علامة الشظية داخل المنطقة."]),
               f"{3 + len(route_steps)}. احرق النباتات المظلمة وأكمل النشاط لاستلام المكافأة.",
-              *([f"🔗 دليل الوصول التفصيلي: {route_url}"] if route_url else []),
               "",
               note,
               "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
@@ -1233,14 +1230,15 @@ def main():
         print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
 
     if task_allowed or args.dry_run:
-        quest_imgs, shard_img = gather_images(q, s) if not args.no_images else ([], None)
+        # النشر نصّي فقط دائماً؛ لا ننزّل صور المهام أو خريطة الشظايا.
+        quest_imgs, shard_img = [], None
     else:
         quest_imgs, shard_img = [], None
     fallback = (
         sorted(str(p) for p in Path(os.environ["TG_IMAGES"].strip()).glob("*.jpg"))
         if os.environ.get("TG_IMAGES", "").strip() else []
     )
-    images = (quest_imgs or fallback)[:10]
+    images = []
     print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
 
     # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
@@ -1272,10 +1270,7 @@ def main():
 
     # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
     if task_allowed:
-        if images and u16(post) <= CAPTION_MAX:
-            r = tg_send_photo(images[0], post, token, channel)
-        else:
-            r = tg_send(post, token, channel)
+        r = tg_send(post, token, channel)
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
@@ -1310,19 +1305,11 @@ def main():
     if news:
         n = news[0]
         if can_publish_daily(today_key, "news"):
-            img = None
-            if n.get("img"):
-                slug = re.sub(r"\W+", "_", n["url"].rstrip("/").rsplit("/", 1)[-1]) or "news"
-                img = download(n["img"], IMGDIR / "news" / f"{slug}.jpg")
             text = build_news_post(n)
-            if img and u16(text) <= CAPTION_MAX:
-                r = tg_send_photo(str(img), text, token, channel)
-            else:
-                # الإعلانات الرسمية لا تُرفض لمجرد أن الجهة الناشرة لم ترفق صورة.
-                if u16(text) > 4096:
-                    print("نص الخبر يتجاوز حد تيليجرام؛ لم يُنشر.", file=sys.stderr)
-                    sys.exit(1)
-                r = tg_send(text, token, channel)
+            if u16(text) > 4096:
+                print("نص الخبر يتجاوز حد تيليجرام؛ لم يُنشر.", file=sys.stderr)
+                sys.exit(1)
+            r = tg_send(text, token, channel)
             if not tg_message_ok(r):
                 print("فشل تأكيد نشر الخبر؛ لم يُسجّل كمقروء.", file=sys.stderr)
                 sys.exit(1)
