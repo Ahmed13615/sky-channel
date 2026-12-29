@@ -1154,6 +1154,11 @@ def same_day_jst(start_jp: str | None) -> bool:
     return now.hour < 17 and (int(m.group(1)), int(m.group(2))) == (y.month, y.day)
 
 
+def manual_slot_hour(slot: str | None) -> int | None:
+    """Map an explicitly selected manual publication slot to its normal processing hour."""
+    return {"tasks": 12, "events": 17, "news": 21}.get(slot) if slot else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -1164,6 +1169,9 @@ def main():
     ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
     ap.add_argument("--wait", type=int, default=0,
                     help="ثواني انتظار بيانات اليوم الطازجة (إعادة محاولة كل دقيقة)")
+    ap.add_argument("--manual-slot", choices=("tasks", "events", "news"),
+                    default=os.environ.get("MANUAL_SLOT", "").strip() or None,
+                    help="نشر نوع واحد يدوياً خارج موعده المعتاد مع احترام سجل اليوم")
     args = ap.parse_args()
 
     # ضيف توكن البوت في GitHub Secrets باسم TG_TOKEN — لا تضعه داخل الكود
@@ -1210,7 +1218,11 @@ def main():
     if already and "tasks" not in daily_posts(today_key):
         mark_daily_published(today_key, "tasks")
 
-    publish_hour = datetime.now(MECCA).hour
+    publish_hour = manual_slot_hour(args.manual_slot)
+    if publish_hour is None:
+        publish_hour = datetime.now(MECCA).hour
+    elif not args.dry_run:
+        print(f"تشغيل يدوي للمنشور: {args.manual_slot}", file=sys.stderr)
     # المهام والشظايا مخصصة لموعد الظهر فقط، مع محاولات الإعادة في الساعة نفسها.
     task_allowed = (publish_hour == 12 and not already and not pre_reset
                     and can_publish_daily(today_key, "tasks"))
