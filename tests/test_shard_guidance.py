@@ -44,6 +44,31 @@ class ShardGuidanceTests(unittest.TestCase):
             "kind_jp": "赤", "place_jp": "草原 > 洞窟"
         }), "2 شمعة نجمة")
 
+
+    def test_missing_shard_location_is_not_replaced_with_generic_realm_and_steps_are_numbered(self):
+        q = {
+            "realm_jp": "草原",
+            "quests": [{"jp": "task", "id": str(i)} for i in range(4)],
+        }
+        shard = {
+            "none": False,
+            "place_jp": None,
+            "kind_jp": "黒",
+            "times_jp": [],
+            "route_jp": [],
+        }
+        translated = {"emoji": "🌟", "text": "مهمة تجريبية"}
+        with patch("sky.translate_quest", return_value=translated), patch(
+            "sky.realm_ar", return_value="مرج ضوء النهار"
+        ):
+            post, _ = sky.build_post(q, shard)
+
+        self.assertIn("الخريطة: غير محدد في المصدر", post)
+        self.assertNotIn("الخريطة: عالم سكاي", post)
+        self.assertIn("3. الموقع المحدد: غير محدد في المصدر", post)
+        self.assertIn("4. احرق النباتات المظلمة", post)
+        self.assertNotIn("3. احرق النباتات المظلمة", post)
+
     def test_unknown_red_area_does_not_claim_an_exact_reward(self):
         self.assertIn("غير مؤكد", sky.shard_reward_text({
             "kind_jp": "赤", "place_jp": "مكان غير معروف"
