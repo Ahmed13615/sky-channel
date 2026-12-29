@@ -64,4 +64,4 @@ jobs:
       - name: Run dry test (publishing disabled)
         env:
           TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
-        run: python3 sky.py --dry-run --no-images
+        run: python3 sky.py --dry-run
