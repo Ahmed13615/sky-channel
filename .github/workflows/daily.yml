@@ -7,7 +7,16 @@ on:
     - cron: "0,7,22,37,52 9 * * *"   # 12:00–12:52 بغداد
     - cron: "0,7,22,37,52 14 * * *"  # 17:00–17:52 بغداد
     - cron: "0,7,22,37,52 18 * * *"  # 21:00–21:52 بغداد
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      manual_slot:
+        description: "نوع المنشور المراد تجربته يدوياً"
+        required: true
+        type: choice
+        options:
+          - tasks
+          - events
+          - news
 
 permissions:
   contents: write
@@ -29,6 +38,7 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
+          MANUAL_SLOT: ${{ inputs.manual_slot }}
         run: python3 sky.py
 
       - name: Commit bot state
