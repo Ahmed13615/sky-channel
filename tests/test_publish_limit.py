@@ -35,6 +35,16 @@ class DailyPublicationLimitTests(unittest.TestCase):
         sky.mark_daily_published(day, "tasks")
         self.assertEqual(sky.daily_posts(day), ["tasks"])
 
+
+    def test_message_ids_are_saved_for_auditing(self):
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "tasks", 12345)
+        sky.mark_daily_published(day, "events", "12346")
+        import json
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["published"], ["tasks", "events"])
+        self.assertEqual(state["message_ids"], {"tasks": "12345", "events": "12346"})
+
     def test_new_day_starts_with_empty_daily_count(self):
         sky.mark_daily_published("2026-12-27", "tasks")
         self.assertEqual(sky.daily_posts("2026-12-28"), [])
