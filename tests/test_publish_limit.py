@@ -40,6 +40,25 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertEqual(sky.daily_posts("2026-12-28"), [])
         self.assertTrue(sky.can_publish_daily("2026-12-28", "tasks"))
 
+    def test_manual_slot_maps_only_to_its_publication_hour(self):
+        self.assertEqual(sky.manual_slot_hour("tasks"), 12)
+        self.assertEqual(sky.manual_slot_hour("events"), 17)
+        self.assertEqual(sky.manual_slot_hour("news"), 21)
+
+    def test_no_manual_slot_keeps_normal_schedule(self):
+        self.assertIsNone(sky.manual_slot_hour(None))
+        self.assertIsNone(sky.manual_slot_hour(""))
+
+    def test_manual_slot_still_respects_daily_cap_and_duplicate_protection(self):
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "tasks")
+        self.assertFalse(sky.can_publish_daily(day, "tasks"))
+        self.assertTrue(sky.can_publish_daily(day, "events"))
+        sky.mark_daily_published(day, "events")
+        sky.mark_daily_published(day, "news")
+        self.assertFalse(sky.can_publish_daily(day, "extra"))
+        self.assertEqual(len(sky.daily_posts(day)), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
