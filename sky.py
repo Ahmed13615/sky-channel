@@ -982,7 +982,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     for i, t in enumerate(tasks):
         loc_jp = q["quests"][i].get("location_jp")
         loc = area_ar(loc_jp) if loc_jp else "غير محدد في المصدر"
-        parts += [f"🌟 المهمة {QNUM[i]}  ", f"➤ {t['emoji']} {t['text']}", f"_📍 الموقع: {loc}_"]
+        parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}", f"📍 الموقع: {loc}"]
         parts.append("")
 
     parts.append(LINE)
@@ -1018,7 +1018,8 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     route_steps = [step for step in route_steps if step]
     route_url = s.get("route_url")
 
-    parts += ["🖤⚫ ⫷ الشــــظايا اليــوم ⫸ ⚫🖤", LINE, "",
+    shard_heading = "🖤🔴 ⫷ الشــــظايا اليــــوم ⫸ 🔴🖤" if "赤" in kind else "🖤⚫ ⫷ الشــــظايا اليــــوم ⫸ ⚫🖤"
+    parts += [shard_heading, LINE, "",
               f"🌍 العالم: {s_realm}",
               f"🗺️ الخريطة: {place}",
               f"🎨 لون الشظية: {color}",
