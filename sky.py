@@ -461,7 +461,8 @@ def translate_quest(jp: str) -> dict:
     ar = tr(t)
     if ar:
         return {"emoji": "🌟", "text": ar, "location": None, "matched": True, "mt": True}
-    return {"emoji": "🌟", "text": "تعذّرت ترجمة المهمة", "location": None,
+    # لا نعرض النص الياباني عند تعذّر الترجمة؛ ننشر تنبيهاً عربياً ورابط المصدر.
+    return {"emoji": "🌟", "text": "تعذّرت الترجمة؛ راجع رابط المصدر", "location": None,
             "matched": False, "unknown": t}
 
 
@@ -981,7 +982,10 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     for i, t in enumerate(tasks):
         loc_jp = q["quests"][i].get("location_jp")
         loc = area_ar(loc_jp) if loc_jp else "غير محدد في المصدر"
-        parts += [f"🌟 المهمة {QNUM[i]}  ", f"➤ {t['emoji']} {t['text']}", f"_📍 الموقع: {loc}_", ""]
+        parts += [f"🌟 المهمة {QNUM[i]}  ", f"➤ {t['emoji']} {t['text']}", f"_📍 الموقع: {loc}_"]
+        if t.get("unknown"):
+            parts.append(f"🔗 المصدر: https://9-bit.jp/skygold/{q['quests'][i]['id']}/")
+        parts.append("")
 
     parts.append(LINE)
     if s.get("unknown"):
@@ -1195,8 +1199,7 @@ def main():
 
     post, missing = build_post(q, s)
     if missing:
-        print("⚠️ تعذّرت ترجمة مهمة أو أكثر؛ أوقف النشر حتى لا تظهر ترجمة ناقصة.", file=sys.stderr)
-        sys.exit(1)
+        print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستُنشر ملاحظة عربية مع رابط المصدر بدلاً من نص ياباني.", file=sys.stderr)
     day = args.date or datetime.now(MECCA).strftime("%Y-%m-%d")
 
     print(post)
