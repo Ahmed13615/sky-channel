@@ -18,7 +18,6 @@ import sys
 import time
 import urllib.request
 import urllib.parse
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -331,121 +330,6 @@ def get_shards(wait: int = 0) -> dict:
         time.sleep(60)
 
 
-# ---------- images ----------
-IMGDIR = CACHE / "images"
-
-
-def _hero(page: str) -> str | None:
-    """أكبر صورة توضيحية داخل مقال 9-bit (صورهم مربوطة بنفس بيانات اليوم)."""
-    for m in re.finditer(r'<img[^>]+(?:data-src|src)="(https://9-bit\.jp/skygold/wp-content/uploads/[^"]+\.(?:jpg|jpeg|png))"',
-                         page):
-        url = m.group(1)
-        ctx = page[max(0, m.start() - 250):m.start() + 250]
-        w = re.search(r'width="(\d+)"', ctx)
-        if "-940x" in url or (w and int(w.group(1)) >= 700):
-            return url
-    return None
-
-
-def quest_image_links(q: dict) -> list[str]:
-    """مقال كل مهمة من المهام الأربع — نفس معرّفات المصدر اللي انقرأت منها المهام."""
-    return [f"https://9-bit.jp/skygold/{x['id']}/" for x in q["quests"]]
-
-
-BAD_ALT = ("受注方法", "確認方法", "アイコン")
-
-
-def _bigrams(s: str) -> set[str]:
-    return {s[i:i + 2] for i in range(len(s) - 1)}
-
-
-def pick_image(page: str, quest_jp: str) -> str | None:
-    """صورة المقال اللي alt تبعه يطابق نص المهمة — وإلا أكبر صورة توضيحية."""
-    best, best_score = None, 0
-    for m in re.finditer(r'<img[^>]+>', page):
-        tag = m.group(0)
-        u = re.search(r'(?:data-src|src)="(https://9-bit\.jp/skygold/wp-content/uploads/[^"]+\.(?:jpg|jpeg|png))"',
-                      tag)
-        alt = re.search(r'alt="([^"]*)"', tag)
-        alt = alt.group(1) if alt else ""
-        if not u or any(b in alt for b in BAD_ALT):
-            continue
-        w = re.search(r'width="(\d+)"', tag)
-        if w and int(w.group(1)) < 300:
-            continue
-        sc = len(_bigrams(alt) & _bigrams(quest_jp)) if alt else 0
-        if sc > best_score:
-            best, best_score = u.group(1), sc
-    if best and best_score >= 6:
-        return best
-    return _hero(page)
-
-
-def shard_map_url(page: str, place_jp: str | None) -> str | None:
-    """خريطة المنطقة اللي تنزل فيها شظايا اليوم."""
-    area = (place_jp or "").split(">")[0].strip()
-    if not area:
-        return None
-    for m in re.finditer(r'<img[^>]+(?:data-src|src)="(https://9-bit\.jp/skygold/wp-content/uploads/[^"]*shard[^"]*)"',
-                         page):
-        after = re.sub(r"<[^>]+>", " ", page[m.end():m.end() + 400])
-        if f"{area}の闇の破片" in after:
-            return m.group(1)
-    return None
-
-
-def download(url: str, dest: Path) -> Path | None:
-    try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            dest.write_bytes(r.read())
-        return dest if dest.stat().st_size > 2000 else None
-    except Exception as e:
-        print("تعذّر تنزيل الصورة:", url, e, file=sys.stderr)
-        return None
-
-
-def gather_images(q: dict, s: dict) -> tuple[list[str], str | None]:
-    """صور المهام وصورة خريطة الشظايا — كلها من 9-bit، مطابقة لبيانات نفس اليوم."""
-    day = datetime.now(JST).strftime("%Y%m%d")
-    d = IMGDIR / day
-    d.mkdir(parents=True, exist_ok=True)
-
-    quest_imgs: list[str] = []
-    for n, (x, link) in enumerate(zip(q["quests"], quest_image_links(q)), 1):
-        cached = d / f"q{n}.jpg"
-        if cached.exists() and cached.stat().st_size > 2000:
-            quest_imgs.append(str(cached))
-            continue
-        try:
-            page = fetch(link)
-        except Exception as e:
-            print(f"تعذّر {link}: {e}", file=sys.stderr)
-            continue
-        url = pick_image(page, x["jp"])
-        if not url:
-            m = re.search(r'property="og:image" content="([^"]+)"', page)
-            url = m.group(1) if m else None
-        if not url:
-            continue
-        p = download(url, cached)
-        if p:
-            quest_imgs.append(str(p))
-
-    shard_img = None
-    try:
-        spage = fetch(SHARD_URL)
-        url = shard_map_url(spage, s.get("place_jp"))
-        if url:
-            p = download(url, d / "shard.jpg")
-            shard_img = str(p) if p else None
-    except Exception as e:
-        print("تعذّر جلب خريطة الشظايا:", e, file=sys.stderr)
-
-    return quest_imgs, shard_img
-
-
 # ---------- translate ----------
 def realm_ar(jp: str | None) -> str:
     return tr(jp) or "عالم سكاي"
@@ -456,7 +340,7 @@ def area_ar(jp: str | None) -> str:
 
 
 def translate_quest(jp: str) -> dict:
-    """ترجمة المهمة مباشرة عبر Google Translate دون قاموس."""
+    """ترجمة المهمة باستخدام قاموس Sky ثم محرك الترجمة الاحتياطي."""
     t = (jp or "").strip()
     ar = tr(t)
     if ar:
@@ -1066,85 +950,8 @@ def tg_send(text: str, token: str, chat: str) -> dict:
         return json.loads(r.read().decode())
 
 
-CAPTION_MAX = 1024  # حد تلجرام لتعليق الصور (وحدات UTF-16)
-
-
 def u16(s: str) -> int:
     return len(s.encode("utf-16-le")) // 2
-
-
-def split_for_caption(post: str, limit: int = CAPTION_MAX) -> tuple[str, str]:
-    """إذا طال النص على تعليق الصور: المهام أولًا، والشظايا رسالة ثانية بنفس الترتيب."""
-    if u16(post) <= limit:
-        return post, ""
-    lines = post.split("\n")
-    idx = next((i for i, l in enumerate(lines) if l.startswith("🖤⚫ ⫷")), None)
-    if idx:
-        head = "\n".join(lines[:idx]).rstrip().rstrip("━").rstrip()
-        if head and u16(head) <= limit:
-            return head, "\n".join(lines[idx:]).lstrip("\n")
-    cut: list[str] = []
-    for line in lines:
-        if cut and u16("\n".join(cut + [line])) > limit:
-            break
-        cut.append(line)
-    return "\n".join(cut).rstrip(), "\n".join(lines[len(cut):]).lstrip("\n")
-
-
-def _ctype(path: str) -> str:
-    head = Path(path).read_bytes()[:8]
-    if head.startswith(b"\x89PNG"):
-        return "image/png"
-    if head.startswith(b"RIFF"):
-        return "image/webp"
-    return "image/jpeg"
-
-
-def tg_send_photo(path: str, caption: str, token: str, chat: str) -> dict:
-    boundary = uuid.uuid4().hex
-    body = bytearray()
-    for k, v in (("chat_id", chat), ("caption", caption), ("parse_mode", "Markdown")):
-        if v:
-            body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n").encode()
-            body += v.encode() + b"\r\n"
-    body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; "
-             f"filename=\"{Path(path).name}\"\r\nContent-Type: {_ctype(path)}\r\n\r\n").encode()
-    body += Path(path).read_bytes() + b"\r\n"
-    body += f"--{boundary}--\r\n".encode()
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendPhoto",
-        data=bytes(body),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-    )
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return json.loads(r.read().decode())
-
-
-def tg_send_media_group(files: list[str], caption: str, token: str, chat: str) -> dict:
-    boundary = uuid.uuid4().hex
-    media = []
-    for i, _ in enumerate(files, 1):
-        item = {"type": "photo", "media": f"attach://p{i}"}
-        if i == 1 and caption:
-            item["caption"] = caption
-            item["parse_mode"] = "Markdown"
-        media.append(item)
-    body = bytearray()
-    for k, v in (("chat_id", chat), ("media", json.dumps(media, ensure_ascii=False))):
-        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n").encode()
-        body += v.encode() + b"\r\n"
-    for i, f in enumerate(files, 1):
-        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"p{i}\"; "
-                 f"filename=\"{Path(f).name}\"\r\nContent-Type: {_ctype(f)}\r\n\r\n").encode()
-        body += Path(f).read_bytes() + b"\r\n"
-    body += f"--{boundary}--\r\n".encode()
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendMediaGroup",
-        data=bytes(body),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-    )
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return json.loads(r.read().decode())
 
 
 def same_day_jst(start_jp: str | None) -> bool:
@@ -1170,7 +977,6 @@ def manual_slot_hour(slot: str | None) -> int | None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--no-images", action="store_true", help="بدون تنزيل صور")
     ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
     ap.add_argument("--no-news", action="store_true", help="بدون نشر الأخبار والشروحات")
     ap.add_argument("--force", action="store_true", help="تجاوز منع تكرار اليوم فقط مع إبقاء فحص حداثة المصدر")
@@ -1236,17 +1042,7 @@ def main():
     if not task_allowed and not args.dry_run:
         print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
 
-    if task_allowed or args.dry_run:
-        # النشر نصّي فقط دائماً؛ لا ننزّل صور المهام أو خريطة الشظايا.
-        quest_imgs, shard_img = [], None
-    else:
-        quest_imgs, shard_img = [], None
-    fallback = (
-        sorted(str(p) for p in Path(os.environ["TG_IMAGES"].strip()).glob("*.jpg"))
-        if os.environ.get("TG_IMAGES", "").strip() else []
-    )
-    images = []
-    print(f"الصور: {len(images)} للمهام، خريطة الشظايا: {'نعم' if shard_img else 'لا'}", file=sys.stderr)
+    # المنشورات نصية فقط؛ لا تنزيل أو رفع صور.
 
     # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
     evs = [] if args.no_events or publish_hour != 17 else active_events(get_events())
