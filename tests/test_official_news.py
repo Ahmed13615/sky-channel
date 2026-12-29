@@ -89,7 +89,7 @@ class OfficialNewsSourceTests(unittest.TestCase):
         }
         self.assertGreater(sky.news_priority(official), sky.news_priority(general))
 
-    def test_news_template_shows_actual_source(self):
+    def test_news_template_shows_source_name_without_url(self):
         post = sky.build_news_post({
             "title": "تحديث رسمي",
             "desc": "ملخص",
@@ -98,7 +98,7 @@ class OfficialNewsSourceTests(unittest.TestCase):
             "url": "https://thatgamecompany.helpshift.com/article/123",
         })
         self.assertIn("مركز دعم thatgamecompany الرسمي", post)
-        self.assertIn("https://thatgamecompany.helpshift.com/article/123", post)
+        self.assertNotIn("https://", post)
 
 
 if __name__ == "__main__":
