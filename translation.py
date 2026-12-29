@@ -123,6 +123,10 @@ SKY_TERMS = {
     "通常キャンドル": "شموع عادية",
     "音色の案内人": "مرشد الألحان",
     "星月夜の砂漠": "صحراء ليلة مرصعة بالنجوم",
+    # Exact daily tasks: translate locally so a Google HTTP 429 cannot blank these tasks.
+    "光のかけらを30個集める": "اجمع 30 قطعة من الضوء",
+    "楽園の島々で巨大なマンタに乗る": "اركب مانتا عملاقة في جزر الملاذ",
+    "楽園の島々に現れた汚染された間欠泉に向かう": "توجه إلى النافورة الحارة الملوثة التي ظهرت في جزر الملاذ",
     # Frequently repeated daily quests and guide names verified against Japanese Sky quest lists.
     "草原で光をつかまえる": "اجمع الضوء في مرج ضوء النهار",
     "雨林で光をつかまえる": "اجمع الضوء في الغابة المخفية",
@@ -538,6 +542,10 @@ def _translate_cached(source: str) -> str | None:
     try:
         if not protected.strip():
             return None
+        # If the complete phrase is in the local glossary, return it without
+        # contacting Google's rate-limited public translation endpoint.
+        if len(replacements) == 1 and protected in replacements:
+            return replacements[protected]
         translated = _request_translation(protected) if protected != source else _request_translation(source)
         translated = _restore_terms(translated, replacements)
         translated = re.sub(r"[ \t]+", " ", translated).strip()
