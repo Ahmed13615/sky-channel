@@ -894,7 +894,8 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     def _place(x: str) -> str:
         return tr(x) or realm_ar(x)
 
-    place = " أو ".join(_place(x.strip()) for x in spot_jp.split("または")) if spot_jp else _place(raw)
+    place = (" أو ".join(_place(x.strip()) for x in spot_jp.split("または"))
+             if spot_jp else (tr(raw) or "غير محدد في المصدر"))
     kind = s["kind_jp"] or ""
     if "赤" in kind:
         color = "أحمر 🔴"
@@ -906,7 +907,6 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     tm = shard_windows(s["times_jp"])
     route_steps = [tr(step) for step in (s.get("route_jp") or [])]
     route_steps = [step for step in route_steps if step]
-    route_url = s.get("route_url")
 
     shard_heading = "🖤🔴 ⫷ الشــــظايا اليــــوم ⫸ 🔴🖤" if "赤" in kind else "🖤⚫ ⫷ الشــــظايا اليــــوم ⫸ ⚫🖤"
     parts += [shard_heading, LINE, "",
@@ -924,7 +924,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
               *([f"{i}. {step}" for i, step in enumerate(route_steps, start=3)]
                 if route_steps else
                 [f"3. الموقع المحدد: {place}. لا يتوفر في المصدر مسار داخلي أدق لهذا الموقع؛ اتبع علامة الشظية داخل المنطقة."]),
-              f"{3 + len(route_steps)}. احرق النباتات المظلمة وأكمل النشاط لاستلام المكافأة.",
+              f"{(3 + len(route_steps)) if route_steps else 4}. احرق النباتات المظلمة وأكمل النشاط لاستلام المكافأة.",
               "",
               note,
               "لا تنسو مشاركة قناتنا معا اصدقائكم ❤🫶"]
@@ -994,7 +994,7 @@ def main():
     channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
     # --force يتجاوز منع التكرار فقط؛ لا يسمح أبداً بقبول بيانات يوم قديم.
-    q, src = get_quests(wait=args.wait, force=False)
+    q, _ = get_quests(wait=args.wait, force=False)
     if not q:
         print("⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي.", file=sys.stderr)
         sys.exit(1)
@@ -1010,7 +1010,6 @@ def main():
     post, missing = build_post(q, s)
     if missing:
         print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستظهر عبارة «تعذّرت الترجمة» دون نص ياباني أو رابط.", file=sys.stderr)
-    day = args.date or datetime.now(MECCA).strftime("%Y-%m-%d")
 
     print(post)
     if missing:
