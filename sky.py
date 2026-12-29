@@ -461,7 +461,7 @@ def translate_quest(jp: str) -> dict:
     ar = tr(t)
     if ar:
         return {"emoji": "🌟", "text": ar, "location": None, "matched": True, "mt": True}
-    # لا نعرض النص الياباني عند تعذّر الترجمة؛ ننشر تنبيهاً عربياً ورابط المصدر.
+    # لا نعرض النص الياباني أو روابط المصادر عند تعذّر الترجمة.
     return {"emoji": "🌟", "text": "تعذّرت الترجمة", "location": None,
             "matched": False, "unknown": t}
 
@@ -873,7 +873,7 @@ def news_sort_key(item: dict) -> tuple[int, str, str]:
 
 
 def build_news_post(n: dict) -> str:
-    # قالب ثابت: عنوان، ملخص، تاريخ، مصدر واضح ورابط مباشر.
+    # قالب ثابت بلا روابط خارجية: عنوان، ملخص، تاريخ واسم المصدر فقط.
     parts = ["📰 ⫷ أخبار وتحديثات سكاي ⫸", LINE, "",
              f"📌 {n['title']}", ""]
     if n.get("desc"):
@@ -881,7 +881,6 @@ def build_news_post(n: dict) -> str:
     if n.get("ts"):
         parts += [f"📅 تاريخ النشر/التحديث: {n['ts'][:10]}"]
     parts += [f"🌐 المصدر: {n.get('source', '9-bit.jp')}",
- 
               "", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
     return "\n".join(parts).strip()
 
@@ -981,7 +980,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     parts = [f"✨🖤⫷ المهــــام اليــوميــــة في {realm} ⫸🖤✨", LINE, ""]
     for i, t in enumerate(tasks):
         loc_jp = q["quests"][i].get("location_jp")
-        loc = area_ar(loc_jp) if loc_jp else "غير محدد في المصدر"
+        loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "غير محدد في المصدر")
         parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}", f"📍 الموقع: {loc}"]
         parts.append("")
 
@@ -1197,7 +1196,7 @@ def main():
 
     post, missing = build_post(q, s)
     if missing:
-        print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستُنشر ملاحظة عربية مع رابط المصدر بدلاً من نص ياباني.", file=sys.stderr)
+        print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستظهر عبارة «تعذّرت الترجمة» دون نص ياباني أو رابط.", file=sys.stderr)
     day = args.date or datetime.now(MECCA).strftime("%Y-%m-%d")
 
     print(post)
