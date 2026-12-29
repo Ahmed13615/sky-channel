@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       manual_slot:
-        description: "نوع المنشور المراد تجربته يدوياً"
+        description: "نشر نوع واحد يدوياً"
         required: true
         type: choice
         options:
@@ -31,8 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check Python syntax
-        run: python3 -m py_compile sky.py
+      - name: Check Python syntax and tests
+        run: |
+          python3 -m py_compile sky.py translation.py tests/*.py
+          python3 -m unittest discover -s tests -v
 
       - name: Publish to Telegram
         env:
