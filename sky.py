@@ -451,11 +451,19 @@ def can_publish_daily(day: str, slot: str) -> bool:
     return slot not in published and len(published) < MAX_DAILY_POSTS
 
 
-def mark_daily_published(day: str, slot: str) -> None:
-    published = daily_posts(day)
+def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
+    state = load_state(DAILY_STATE)
+    published = list(state.get("published", [])) if state.get("day") == day else []
+    message_ids = dict(state.get("message_ids", {})) if state.get("day") == day else {}
     if slot not in published and len(published) < MAX_DAILY_POSTS:
         published.append(slot)
-        save_state(DAILY_STATE, {"day": day, "published": published})
+    if message_id is not None:
+        message_ids[slot] = str(message_id)
+    save_state(DAILY_STATE, {
+        "day": day,
+        "published": published,
+        "message_ids": message_ids,
+    })
 
 
 # ---------- news ----------
@@ -1076,8 +1084,9 @@ def main():
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
-        save_state(PUB_STATE, {"day": today_key})
-        mark_daily_published(today_key, "tasks")
+        save_state(PUB_STATE, {"day": today_key, "slot": "tasks",
+                               "message_id": r["result"]["message_id"]})
+        mark_daily_published(today_key, "tasks", r["result"]["message_id"])
         print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
     # المنشور الثاني: الأحداث النشطة مجتمعة في رسالة واحدة.
@@ -1096,7 +1105,7 @@ def main():
                 sys.exit(1)
             state["posted"] = list(dict.fromkeys(posted + fresh))
             save_state(EV_STATE, state)
-            mark_daily_published(today_key, "events")
+            mark_daily_published(today_key, "events", r["result"]["message_id"])
             print("تأكد نشر الأحداث:", r["result"]["message_id"], file=sys.stderr)
         elif fresh:
             print("تأجيل الأحداث: وصلنا إلى الحد اليومي البالغ ثلاثة منشورات.", file=sys.stderr)
@@ -1116,7 +1125,7 @@ def main():
                 print("فشل تأكيد نشر الخبر؛ لم يُسجّل كمقروء.", file=sys.stderr)
                 sys.exit(1)
             note_news([n])
-            mark_daily_published(today_key, "news")
+            mark_daily_published(today_key, "news", r["result"]["message_id"])
             print("تأكد نشر الخبر:", n["url"], r["result"]["message_id"], file=sys.stderr)
         else:
             print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
