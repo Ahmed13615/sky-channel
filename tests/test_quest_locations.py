@@ -56,6 +56,36 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertIn("الموقع: المرج > عش الطيور", post)
         self.assertIn("الموقع: غير محدد في المصدر", post)
 
+    def test_post_keeps_publishing_when_quest_translation_is_unavailable(self):
+        q = {
+            "realm_jp": "草原",
+            "quests": [
+                {"id": "123", "jp": "未翻訳の任務"},
+                {"id": "2", "jp": "task two"},
+                {"id": "3", "jp": "task three"},
+                {"id": "4", "jp": "task four"},
+            ],
+        }
+        shard = {"none": True}
+        translated = {
+            "emoji": "🌟",
+            "text": "تعذّرت الترجمة؛ راجع رابط المصدر",
+            "matched": False,
+            "unknown": "未翻訳の任務",
+        }
+        with patch("sky.translate_quest", side_effect=[
+            translated,
+            {"emoji": "🌟", "text": "مهمة ثانية"},
+            {"emoji": "🌟", "text": "مهمة ثالثة"},
+            {"emoji": "🌟", "text": "مهمة رابعة"},
+        ]), patch("sky.realm_ar", return_value="مرج ضوء النهار"):
+            post, missing = sky.build_post(q, shard)
+
+        self.assertEqual(missing, ["未翻訳の任務"])
+        self.assertIn("تعذّرت الترجمة؛ راجع رابط المصدر", post)
+        self.assertIn("https://9-bit.jp/skygold/123/", post)
+        self.assertNotIn("未翻訳の任務", post)
+
 
 if __name__ == "__main__":
     unittest.main()
