@@ -69,7 +69,7 @@ class DailyQuestLocationTests(unittest.TestCase):
         shard = {"none": True}
         translated = {
             "emoji": "🌟",
-            "text": "تعذّرت الترجمة؛ راجع رابط المصدر",
+            "text": "تعذّرت الترجمة",
             "matched": False,
             "unknown": "未翻訳の任務",
         }
@@ -82,8 +82,8 @@ class DailyQuestLocationTests(unittest.TestCase):
             post, missing = sky.build_post(q, shard)
 
         self.assertEqual(missing, ["未翻訳の任務"])
-        self.assertIn("تعذّرت الترجمة؛ راجع رابط المصدر", post)
-        self.assertIn("https://9-bit.jp/skygold/123/", post)
+        self.assertIn("تعذّرت الترجمة", post)
+        self.assertNotIn("https://9-bit.jp/skygold/123/", post)
         self.assertNotIn("未翻訳の任務", post)
 
 
