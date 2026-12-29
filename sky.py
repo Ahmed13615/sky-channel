@@ -460,7 +460,14 @@ def translate_quest(jp: str) -> dict:
     t = (jp or "").strip()
     ar = tr(t)
     if ar:
-        return {"emoji": "🌟", "text": ar, "location": None, "matched": True, "mt": True}
+        known_locations = {
+            "草原で精霊の記憶を呼び起こす": "مرج ضوء النهار",
+            "光のかけらを30個集める": "أي مكان",
+            "楽園の島々で巨大なマンタに乗る": "جزر الملاذ",
+            "楽園の島々に現れた汚染された間欠泉に向かう": "جزر الملاذ",
+        }
+        return {"emoji": "🌟", "text": ar, "location": known_locations.get(t),
+                "matched": True, "mt": True}
     # لا نعرض النص الياباني أو روابط المصادر عند تعذّر الترجمة.
     return {"emoji": "🌟", "text": "تعذّرت الترجمة", "location": None,
             "matched": False, "unknown": t}
