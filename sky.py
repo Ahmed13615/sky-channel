@@ -596,44 +596,66 @@ OFFICIAL_HELPSHIFT_URL = (
 OFFICIAL_BLOG_URL = "https://www.thatskygame.com/news/"
 
 
+def _html_tag_attributes(tag: str) -> dict[str, str]:
+    """Parse HTML attributes without depending on their order."""
+    attrs = {}
+    for match in re.finditer(
+            r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+            tag, flags=re.I):
+        name = match.group(1).lower()
+        value = next((part for part in match.groups()[1:] if part is not None), "")
+        attrs[name] = html.unescape(value).strip()
+    return attrs
+
+
+def _blog_meta(page: str, key: str) -> str:
+    for tag in re.findall(r"<meta\b[^>]*>", page, flags=re.I):
+        attrs = _html_tag_attributes(tag)
+        if attrs.get("property", "").lower() == key.lower() or attrs.get("name", "").lower() == key.lower():
+            return attrs.get("content", "")
+    return ""
+
+
 def parse_official_blog_links(page: str) -> list[str]:
-    """Extract only article URLs from the official Sky News section."""
+    """Extract canonicalized article URLs from the official Sky News section."""
     out, seen = [], set()
     for href in re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\']', page, flags=re.I):
         url = urllib.parse.urljoin(OFFICIAL_BLOG_URL, html.unescape(href))
         parsed = urllib.parse.urlparse(url)
-        if (parsed.scheme != "https"
-                or parsed.netloc.lower() not in ("thatskygame.com", "www.thatskygame.com")
+        if (parsed.scheme.lower() != "https"
+                or parsed.hostname is None
+                or parsed.hostname.lower() not in ("thatskygame.com", "www.thatskygame.com")
+                or parsed.port not in (None, 443)
                 or not parsed.path.startswith("/news/")
                 or parsed.path.rstrip("/") == "/news"):
             continue
-        url = urllib.parse.urlunparse((parsed.scheme, parsed.netloc.lower(),
-                                      parsed.path.rstrip("/") + "/", "", "", ""))
-        if url not in seen:
-            seen.add(url)
-            out.append(url)
+        canonical = urllib.parse.urlunparse((
+            "https", "www.thatskygame.com", parsed.path.rstrip("/") + "/", "", "", ""
+        ))
+        if canonical not in seen:
+            seen.add(canonical)
+            out.append(canonical)
     return out
 
 
 def parse_official_blog_timestamp(page: str) -> str:
-    """Read the publication timestamp from structured metadata or a time element."""
-    patterns = (
-        r'<meta[^>]+(?:property|name)=["\']article:published_time["\'][^>]+content=["\']([^"\']+)',
-        r'<meta[^>]+(?:property|name)=["\']datePublished["\'][^>]+content=["\']([^"\']+)',
-        r'<time[^>]+datetime=["\']([^"\']+)',
-    )
-    for pattern in patterns:
-        match = re.search(pattern, page, flags=re.I)
-        if match:
-            raw = html.unescape(match.group(1)).strip()
-            try:
-                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=timezone.utc)
-                return parsed.astimezone(timezone.utc).isoformat()
-            except ValueError:
-                continue
-    return ""
+    """Read publication time from metadata regardless of HTML attribute order."""
+    raw = (_blog_meta(page, "article:published_time")
+           or _blog_meta(page, "datePublished"))
+    if not raw:
+        for tag in re.findall(r"<time\b[^>]*>", page, flags=re.I):
+            raw = _html_tag_attributes(tag).get("datetime", "")
+            if raw:
+                break
+    if not raw:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        return ""
 
 
 def official_blog_entries() -> list[dict]:
@@ -644,18 +666,19 @@ def official_blog_entries() -> list[dict]:
         print("تعذّر جلب مدونة Sky الرسمية:", exc, file=sys.stderr)
         return []
     out = []
-    for url in parse_official_blog_links(listing)[:30]:
+    for url in parse_official_blog_links(listing)[:12]:
         try:
             page = fetch(url, tries=1)
-            title = (re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']*)', page, re.I)
-                     or re.search(r'<title[^>]*>(.*?)</title>', page, re.I | re.S))
-            if not title:
+            title_source = _blog_meta(page, "og:title")
+            if not title_source:
+                title_match = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
+                title_source = title_match.group(1) if title_match else ""
+            if not title_source:
                 continue
-            title_source = clean(html.unescape(title.group(1)))
+            title_source = clean(title_source)
             title_source = re.sub(r"\s*(?:\||-)\s*That Sky Game.*$", "", title_source, flags=re.I).strip()
-            desc_match = (re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']*)', page, re.I)
-                          or re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', page, re.I))
-            desc_source = clean(html.unescape(desc_match.group(1))) if desc_match else ""
+            desc_source = clean(_blog_meta(page, "og:description")
+                                or _blog_meta(page, "description"))
             ts = parse_official_blog_timestamp(page)
             if not title_source or not ts:
                 continue
@@ -775,7 +798,6 @@ def official_news_entries() -> list[dict]:
 def get_news(limit: int = 3) -> list[dict]:
     """أخبار جديدة من المصادر الرسمية أولاً ثم 9-bit؛ أول تشغيل يسجل الموجود بلا نشر."""
     state = load_state(NEWS_STATE)
-    known_before_fetch = state_string_list(state, "seen", NEWS_STATE)
     saved_items = state.get("items", [])
     if (not isinstance(saved_items, list)
             or any(not isinstance(item, dict) or not isinstance(item.get("url"), str) for item in saved_items)):
