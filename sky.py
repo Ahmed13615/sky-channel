@@ -652,7 +652,7 @@ def official_blog_entries() -> list[dict]:
             if not title:
                 continue
             title_source = clean(html.unescape(title.group(1)))
-            title_source = re.sub(r"\s*\|\s*That Sky Game.*$", "", title_source, flags=re.I).strip()
+            title_source = re.sub(r"\s*(?:\||-)\s*That Sky Game.*$", "", title_source, flags=re.I).strip()
             desc_match = (re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']*)', page, re.I)
                           or re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', page, re.I))
             desc_source = clean(html.unescape(desc_match.group(1))) if desc_match else ""
