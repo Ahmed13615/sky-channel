@@ -44,6 +44,20 @@ class ShardPredictionTests(unittest.TestCase):
         self.assertEqual(result["map_id"], "prairie.cave")
         self.assertEqual(result["remote_config_id"], "fixture-1")
 
+    def test_variation_selects_existing_map_variant(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=prediction.LA)
+        config = {"dailiesMap": {"2026-12-30": {"variation": 2}}}
+        result = prediction.get_daily_shard(now=now, config=config)
+        self.assertEqual(result["map_id"], "vault.starlight")
+        self.assertEqual(
+            result["variation_image_url"],
+            "https://sky-shardfig.plutoy.top/infographics/map_varient_clement/vault.starlight.2.webp",
+        )
+
+    def test_variation_outside_map_variant_count_uses_no_variant_image(self):
+        self.assertIsNone(prediction.variation_map_url("vault.starlight", 3))
+        self.assertIsNone(prediction.variation_map_url("prairie.cave", 0))
+        self.assertIsNone(prediction.variation_map_url("vault.starlight", None))
     def test_invalid_remote_override_fails_closed(self):
         with self.assertRaises(ValueError):
             prediction.get_daily_shard(
