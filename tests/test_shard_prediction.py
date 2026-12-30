@@ -44,6 +44,16 @@ class ShardPredictionTests(unittest.TestCase):
         self.assertEqual(result["map_id"], "prairie.cave")
         self.assertEqual(result["remote_config_id"], "fixture-1")
 
+    def test_upstream_warning_fails_closed(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=prediction.LA)
+        for warning in ("bugged", "changed", "disabled"):
+            with self.subTest(warning=warning):
+                with self.assertRaisesRegex(RuntimeError, "upstream warning"):
+                    prediction.get_daily_shard(
+                        now=now,
+                        config={"dailiesMap": {}, "warning": warning},
+                    )
+
     def test_variation_selects_existing_map_variant(self):
         now = datetime(2026, 12, 30, 12, 0, tzinfo=prediction.LA)
         config = {"dailiesMap": {"2026-12-30": {"variation": 2}}}
