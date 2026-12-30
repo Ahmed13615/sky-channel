@@ -26,6 +26,7 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertTrue(sky.can_publish_daily(day, "news"))
         sky.mark_daily_published(day, "news")
         self.assertEqual(len(sky.daily_posts(day)), 3)
+        self.assertEqual(sky.daily_message_count(day), 3)
         self.assertFalse(sky.can_publish_daily(day, "extra"))
         self.assertFalse(sky.can_publish_daily(day, "tasks"))
 
@@ -34,6 +35,7 @@ class DailyPublicationLimitTests(unittest.TestCase):
         sky.mark_daily_published(day, "tasks")
         sky.mark_daily_published(day, "tasks")
         self.assertEqual(sky.daily_posts(day), ["tasks"])
+        self.assertEqual(sky.daily_message_count(day), 1)
 
 
     def test_message_ids_are_saved_for_auditing(self):
@@ -44,6 +46,27 @@ class DailyPublicationLimitTests(unittest.TestCase):
         state = json.loads(self.state_file.read_text(encoding="utf-8"))
         self.assertEqual(state["published"], ["tasks", "events"])
         self.assertEqual(state["message_ids"], {"tasks": "12345", "events": "12346"})
+        self.assertEqual(state["message_count"], 2)
+
+    def test_optional_shard_photo_consumes_a_message_slot(self):
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "tasks", 100)
+        sky.mark_daily_extra_message(day, 101)
+        self.assertEqual(sky.daily_message_count(day), 2)
+        self.assertTrue(sky.can_publish_daily(day, "events"))
+        sky.mark_daily_published(day, "events", 102)
+        self.assertEqual(sky.daily_message_count(day), 3)
+        self.assertFalse(sky.can_publish_daily(day, "news"))
+
+    def test_legacy_daily_state_uses_published_slots_as_message_count(self):
+        import json
+        day = "2026-12-28"
+        self.state_file.write_text(json.dumps({
+            "day": day, "published": ["tasks", "events"],
+            "message_ids": {"tasks": "1", "events": "2"},
+        }), encoding="utf-8")
+        self.assertEqual(sky.daily_message_count(day), 2)
+        self.assertTrue(sky.can_publish_daily(day, "news"))
 
     def test_new_day_starts_with_empty_daily_count(self):
         sky.mark_daily_published("2026-12-27", "tasks")
