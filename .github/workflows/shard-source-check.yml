@@ -1,0 +1,45 @@
+name: Sky Shards live source check
+
+on:
+  pull_request:
+    paths:
+      - "shard_prediction.py"
+      - ".github/workflows/shard-source-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-live-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Fetch and validate live Sky Shards configuration
+        run: |
+          python - <<'PY'
+          from shard_prediction import get_daily_shard
+
+          result = get_daily_shard()
+          required = ("found", "unknown", "none", "source", "range_jp")
+          missing = [key for key in required if key not in result]
+          if missing:
+              raise SystemExit(f"Live result is missing fields: {missing}")
+          if result["unknown"]:
+              raise SystemExit("Live source returned an unknown result")
+          print("Live Sky Shards source responded and passed validation.")
+          print(f"Date: {result['range_jp']}")
+          print(f"Source: {result['source']}")
+          print(f"Shard today: {not result['none']}")
+          if not result["none"]:
+              print(f"Realm: {result.get('realm_ar')}")
+              print(f"Map: {result.get('place_ar')}")
+              print(f"Color: {result.get('kind_jp')}")
+              print(f"Variation: {result.get('variation')}")
+          if result.get("warning"):
+              print(f"Upstream warning present: {result['warning']}")
+          PY
