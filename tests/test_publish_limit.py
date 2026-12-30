@@ -48,15 +48,36 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertEqual(state["message_ids"], {"tasks": "12345", "events": "12346"})
         self.assertEqual(state["message_count"], 2)
 
-    def test_optional_shard_photo_consumes_a_message_slot(self):
+    def test_optional_shard_photo_is_recorded_atomically_with_text(self):
+        import json
         day = "2026-12-28"
-        sky.mark_daily_published(day, "tasks", 100)
-        sky.mark_daily_extra_message(day, 101)
+        sky.mark_daily_published(day, "tasks", 100, extra_message_id=101)
         self.assertEqual(sky.daily_message_count(day), 2)
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["message_ids"], {"tasks": "100"})
+        self.assertEqual(state["extra_message_ids"], ["101"])
+        self.assertEqual(state["message_count"], 2)
         self.assertTrue(sky.can_publish_daily(day, "events"))
         sky.mark_daily_published(day, "events", 102)
         self.assertEqual(sky.daily_message_count(day), 3)
         self.assertFalse(sky.can_publish_daily(day, "news"))
+
+    def test_recording_same_extra_message_id_twice_does_not_increment_count(self):
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "tasks", 100, extra_message_id=101)
+        sky.mark_daily_published(day, "tasks", 100, extra_message_id=101)
+        self.assertEqual(sky.daily_message_count(day), 2)
+
+    def test_atomic_post_and_photo_record_cannot_exceed_daily_cap(self):
+        import json
+        day = "2026-12-28"
+        sky.mark_daily_published(day, "events", 200)
+        sky.mark_daily_published(day, "news", 201)
+        with self.assertRaises(RuntimeError):
+            sky.mark_daily_published(day, "tasks", 202, extra_message_id=203)
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["published"], ["events", "news"])
+        self.assertEqual(state["message_count"], 2)
 
     def test_legacy_daily_state_uses_published_slots_as_message_count(self):
         import json
