@@ -35,6 +35,7 @@ class TranslationGlossaryTests(unittest.TestCase):
             for term in sorted(translation.SKY_TERMS, key=len, reverse=True)
         )
         self.assertEqual(translation._TERM_RE.pattern, expected)
+
     def test_longest_game_term_is_protected_first(self):
         protected, replacements = translation._protect_terms("星のキャンドル")
         self.assertEqual(len(replacements), 1)
@@ -293,6 +294,25 @@ class TranslationGlossaryTests(unittest.TestCase):
                 self.assertEqual(list(replacements.values()), [arabic])
                 self.assertNotIn(japanese, protected)
                 self.assertFalse(translation.contains_japanese(arabic))
+
+    def test_core_currency_and_light_terms_remain_distinct(self):
+        # Community terminology identifies 光のかけら as wax and
+        # 光の翼 as Winged Light; the official help article explains
+        # the in-game light fragments used to forge candles.
+        # https://wikiwiki.jp/sky-jp/用語集/英名
+        # https://thatgamecompany.helpshift.com/hc/ja/17-sky-children-of-the-light/faq/780-what-is-daily-light-and-how-does-it-work/
+        cases = {
+            "光のかけら": "الشمع",
+            "光の翼": "أجنحة النور",
+            "星のキャンドル": "شموع الصعود",
+            "シーズンキャンドル": "شموع موسمية",
+            "季節のハート": "قلوب موسمية",
+        }
+        for japanese, arabic in cases.items():
+            with self.subTest(japanese=japanese):
+                protected, replacements = translation._protect_terms(japanese)
+                self.assertEqual(list(replacements.values()), [arabic])
+                self.assertNotIn(japanese, protected)
 
     def test_long_spirit_name_wins_over_generic_spirit_term(self):
         protected, replacements = translation._protect_terms("のんびり屋の音楽家")
