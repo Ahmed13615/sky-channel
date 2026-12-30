@@ -21,7 +21,7 @@ jobs:
           python - <<'PY'
           import urllib.request
 
-          url = "https://sky-shardfig.plutoy.top/infographics/map_varient_clement/vault.starlight.2.webp"
+          url = "https://raw.githubusercontent.com/PlutoyDev/sky-shards/production/public/infographics/map_varient_clement/vault.starlight.2.webp"
           request = urllib.request.Request(
               url,
               headers={
