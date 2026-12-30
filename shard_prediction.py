@@ -76,7 +76,7 @@ SHARD_GROUPS = (
 REWARD_BY_MAP = {"forest.end": 2.5, "valley.dreams": 2.5, "forest.tree": 3.5, "vault.jelly": 3.5}
 
 # Sky Shards publishes annotated map variants under this public asset host.
-SHARD_INFOGRAPHIC_BASE = "https://sky-shardfig.plutoy.top"
+SHARD_INFOGRAPHIC_BASE = "https://raw.githubusercontent.com/PlutoyDev/sky-shards/production/public/infographics/map_varient_clement"
 
 def variation_map_url(map_id: str, variation: int | None) -> str | None:
     """Return the matching annotated map only when this map has that variant."""
@@ -86,8 +86,7 @@ def variation_map_url(map_id: str, variation: int | None) -> str | None:
     if variant_count <= 1 or type(variation) is not int or not 0 <= variation < variant_count:
         return None
     return (
-        f"{SHARD_INFOGRAPHIC_BASE}/infographics/"
-        f"map_varient_clement/{map_id}.{variation}.webp"
+        f"{SHARD_INFOGRAPHIC_BASE}/{map_id}.{variation}.webp"
     )
 
 
