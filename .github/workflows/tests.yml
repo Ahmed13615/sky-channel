@@ -14,6 +14,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -21,6 +22,29 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile Python files
-        run: python -m py_compile sky.py translation.py tests/*.py
+        run: python -m py_compile sky.py translation.py shard_prediction.py tests/*.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Check live Sky Shards source (read-only)
+        run: |
+          python - <<'PY'
+          from shard_prediction import get_daily_shard
+
+          result = get_daily_shard()
+          required = ("found", "unknown", "none", "source", "range_jp")
+          missing = [key for key in required if key not in result]
+          if missing:
+              raise SystemExit(f"Live result is missing fields: {missing}")
+          if result["unknown"]:
+              raise SystemExit("Live source returned an unknown result")
+          print("Live Sky Shards source responded and passed validation.")
+          print(f"Date: {result['range_jp']}")
+          print(f"Shard today: {not result['none']}")
+          if not result["none"]:
+              print(f"Realm: {result.get('realm_ar')}")
+              print(f"Map: {result.get('place_ar')}")
+              print(f"Color: {result.get('kind_jp')}")
+              print(f"Variation: {result.get('variation')}")
+          if result.get("warning"):
+              print(f"Upstream warning present: {result['warning']}")
+          PY
