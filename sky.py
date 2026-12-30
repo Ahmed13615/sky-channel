@@ -489,10 +489,19 @@ def can_publish_daily(day: str, slot: str) -> bool:
 
 
 def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
+    if not isinstance(slot, str) or not slot:
+        raise ValueError("نوع المنشور غير صالح.")
     state = load_state(DAILY_STATE)
-    published = list(state.get("published", [])) if state.get("day") == day else []
-    message_ids = dict(state.get("message_ids", {})) if state.get("day") == day else {}
-    if slot not in published and len(published) < MAX_DAILY_POSTS:
+    same_day = state.get("day") == day
+    published = list(state_string_list(state, "published", DAILY_STATE)) if same_day else []
+    raw_ids = state.get("message_ids", {}) if same_day else {}
+    if (not isinstance(raw_ids, dict)
+            or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_ids.items())):
+        raise RuntimeError("معرّفات الرسائل اليومية غير صالحة؛ أوقف النشر.")
+    message_ids = dict(raw_ids)
+    if slot not in published:
+        if len(published) >= MAX_DAILY_POSTS:
+            raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
         published.append(slot)
     if message_id is not None:
         message_ids[slot] = str(message_id)
