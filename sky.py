@@ -259,10 +259,16 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
         cached = load_cache("quests")
         if cached:
-            print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
-            cached = enrich_quest_locations(cached)
-            save_cache("quests", cached)
-            return cached, "cache"
+            # A same-calendar-day cache can still belong to the previous game
+            # reset. Validate its quest date before ever using it for publishing.
+            cached_quests = cached.get("quests")
+            if (isinstance(cached_quests, list) and len(cached_quests) == 4
+                    and same_day_jst(cached.get("start"))):
+                print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
+                cached = enrich_quest_locations(cached)
+                save_cache("quests", cached)
+                return cached, "cache"
+            print("النسخة المحفوظة للمهام قديمة أو غير مكتملة؛ لن تُستخدم", file=sys.stderr)
         if time.time() >= deadline:
             return None, ""
         time.sleep(60)
