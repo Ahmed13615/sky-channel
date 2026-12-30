@@ -65,6 +65,23 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertNotIn("location_jp", result["quests"][1])
         self.assertEqual(mocked.call_count, 2)
 
+    def test_get_quests_rejects_stale_same_day_cache(self):
+        stale_cache = {
+            "start": "12月29日 17時00分",
+            "quests": [
+                {"id": str(i), "jp": f"task {i}"} for i in range(4)
+            ],
+        }
+        with patch("sky.hub_links", return_value=[]), patch(
+            "sky.fetch", side_effect=RuntimeError("source unavailable")
+        ), patch("sky.load_cache", return_value=stale_cache), patch(
+            "sky.same_day_jst", return_value=False
+        ), patch("sky.time.time", return_value=100):
+            quests, source = sky.get_quests(wait=0)
+
+        self.assertIsNone(quests)
+        self.assertEqual(source, " ")
+
     def test_post_does_not_replace_missing_location_with_general_realm(self):
         q = {
             "realm_jp": "草原",
