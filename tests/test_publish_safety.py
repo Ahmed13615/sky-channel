@@ -19,6 +19,23 @@ class StatePersistenceTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), expected)
             self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_corrupt_state_fails_closed_instead_of_resetting_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "ملف الحالة تالف"):
+                sky.load_state(path)
+
+    def test_daily_state_rejects_invalid_published_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            sky.DAILY_STATE = path
+            path.write_text(json.dumps({
+                "day": "2026-12-30", "published": "tasks"
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "سجل المنشورات اليومية غير صالح"):
+                sky.daily_posts("2026-12-30")
+
 
 class TelegramDeliveryTests(unittest.TestCase):
     @patch("sky.urllib.request.urlopen")
