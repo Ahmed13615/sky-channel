@@ -72,7 +72,7 @@ SHARD_GROUPS = (
     {"no_days": (1, 2), "maps": ("prairie.cave", "forest.end", "valley.dreams", "wasteland.graveyard", "vault.jelly"), "starts": ((1, 40), (7, 40), (13, 40), (19, 40)), "end_hours": 3, "reward": 2.0},
     {"no_days": (2, 3), "maps": ("prairie.bird", "forest.tree", "valley.dreams", "wasteland.crab", "vault.jelly"), "starts": ((2, 20), (8, 20), (14, 20), (19, 20)), "end_hours": 3, "reward": 2.5},
     {"no_days": (3, 4), "maps": ("prairie.island", "forest.sunny", "valley.hermit", "wasteland.ark", "vault.jelly"), "starts": ((3, 30), (9, 30), (15, 30), (19, 30)), "end_hours": 3, "reward": 3.5},
-}
+)
 REWARD_BY_MAP = {"forest.end": 2.5, "valley.dreams": 2.5, "forest.tree": 3.5, "vault.jelly": 3.5}
 
 
