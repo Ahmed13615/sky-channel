@@ -426,10 +426,16 @@ def build_events_post(evts: list[dict]) -> str:
 
 
 def load_state(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    """Load state without silently treating corruption as an empty publication history."""
+    if not path.exists():
         return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"ملف الحالة تالف أو غير قابل للقراءة: {path}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"تنسيق ملف الحالة غير صالح: {path}")
+    return data
 
 
 def save_state(path: Path, data: dict) -> None:
@@ -459,7 +465,15 @@ MAX_DAILY_POSTS = 3
 
 def daily_posts(day: str) -> list[str]:
     state = load_state(DAILY_STATE)
-    return list(state.get("published", [])) if state.get("day") == day else []
+    if state.get("day") != day:
+        return []
+    published = state.get("published", [])
+    if (not isinstance(published, list)
+            or any(not isinstance(slot, str) for slot in published)
+            or len(published) > MAX_DAILY_POSTS
+            or len(set(published)) != len(published)):
+        raise RuntimeError("سجل المنشورات اليومية غير صالح؛ أوقف النشر لمنع التكرار.")
+    return published
 
 
 def can_publish_daily(day: str, slot: str) -> bool:
