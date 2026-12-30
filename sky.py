@@ -12,6 +12,10 @@
 import argparse
 import html
 import json
+import unicodedata
+from difflib import SequenceMatcher
+from html.parser import HTMLParser
+from io import BytesIO
 import os
 import re
 import sys
@@ -1170,9 +1174,8 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}", f"📍 الموقع: {loc}"]
         parts.append("")
 
-    # Link to the community's daily guide instead of guessing image-to-quest matches.
-    # This adds no Telegram message and preserves the existing daily message budget.
-    parts += ["📷 الدليل المصوّر لمهام اليوم (الصور المتاحة):",
+    # The matching daily guide images are attached as one companion collage when available.
+    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:",
               DAILY_QUEST_GUIDE_URL, ""]
 
     parts.append(LINE)
@@ -1282,6 +1285,235 @@ def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendPhoto", data=data)
     try:
         with urllib.request.urlopen(req, timeout=45) as response:
+            payload = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read().decode("utf-8", "replace")
+        try:
+            result = json.loads(payload)
+        except (TypeError, ValueError):
+            result = {"ok": False, "description": f"Telegram HTTP {exc.code}"}
+        result.setdefault("ok", False)
+        result.setdefault("error_code", exc.code)
+        return result
+    try:
+        result = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("استجابة تيليجرام للصورة ليست JSON صالحاً") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("استجابة تيليجرام للصورة غير متوقعة")
+    return result
+
+
+
+class _DailyGuideImageParser(HTMLParser):
+    """Extract only image links hosted in cotl pocket lab's daily-guide directory."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.images = []
+        self.current = None
+
+    @staticmethod
+    def _allowed_url(value: str) -> str | None:
+        url = urllib.parse.urljoin(DAILY_QUEST_GUIDE_URL, value or "")
+        parsed = urllib.parse.urlparse(url)
+        if (parsed.scheme != "https"
+                or parsed.netloc.lower() not in ("cotlpocketlab.com", "www.cotlpocketlab.com")
+                or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\\.(?:jpe?g|png|webp)", parsed.path, re.I)):
+            return None
+        return url
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a":
+            url = self._allowed_url(attrs.get("href", ""))
+            self.current = ({"url": url, "alt": attrs.get("aria-label", ""),
+                             "text": ""} if url else None)
+        elif tag == "img" and self.current:
+            self.current["alt"] = (attrs.get("alt") or attrs.get("title")
+                                   or self.current["alt"])
+
+    def handle_data(self, data):
+        if self.current:
+            self.current["text"] += data
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.current:
+            alt = clean(self.current["alt"] or self.current["text"])
+            if alt:
+                self.current["alt"] = alt
+                if self.current not in self.images:
+                    self.images.append(self.current)
+            self.current = None
+
+
+def parse_daily_quest_image_links(page: str) -> list[dict]:
+    parser = _DailyGuideImageParser()
+    parser.feed(page or "")
+    return parser.images
+
+
+def _quest_match_tokens(value: str) -> set[str]:
+    value = unicodedata.normalize("NFKC", value or "").casefold()
+    value = re.sub(r"[\\u064b-\\u065f\\u0670\\u0640]", "", value)
+    value = re.sub(r"[^\\w\\s]", " ", value)
+    stop = {"في", "من", "على", "إلى", "الى", "عن", "مع", "و", "ثم",
+            "the", "a", "an", "to", "in", "on", "of", "and", "with", "for"}
+    return {word for word in value.split() if len(word) > 1 and word not in stop}
+
+
+def _quest_image_similarity(left: str, right: str) -> float:
+    a, b = _quest_match_tokens(left), _quest_match_tokens(right)
+    if not a or not b:
+        return 0.0
+    overlap = len(a & b)
+    f1 = (2 * overlap) / (len(a) + len(b))
+    sequence = SequenceMatcher(None, " ".join(sorted(a)), " ".join(sorted(b))).ratio()
+    return max(f1, sequence * 0.85)
+
+
+def match_daily_quest_images(q: dict, page: str | None = None) -> list[dict]:
+    """Match today's source images to task titles conservatively; never assign by position."""
+    if page is None:
+        page = fetch(DAILY_QUEST_GUIDE_URL, tries=1)
+    candidates = parse_daily_quest_image_links(page)
+    task_texts = []
+    for quest in q.get("quests", []):
+        try:
+            translated = translate_quest(quest.get("jp", ""))
+            task_texts.append(translated.get("text") if isinstance(translated, dict) else None)
+        except Exception:
+            task_texts.append(None)
+
+    best_by_task = {}
+    for candidate in candidates:
+        try:
+            image_ar = translate_to_ar(candidate.get("alt"))
+        except Exception:
+            image_ar = None
+        if not image_ar:
+            continue
+        scores = []
+        for index, task_text in enumerate(task_texts):
+            if not task_text or task_text == "تعذّرت الترجمة":
+                continue
+            scores.append((_quest_image_similarity(image_ar, task_text), index))
+        scores.sort(reverse=True)
+        if not scores:
+            continue
+        best_score, best_index = scores[0]
+        runner_up = scores[1][0] if len(scores) > 1 else 0.0
+        # Require meaningful textual overlap and a clear winner.
+        if best_score < 0.40 or best_score - runner_up < 0.06:
+            continue
+        previous = best_by_task.get(best_index)
+        if previous is None or best_score > previous["score"]:
+            best_by_task[best_index] = {
+                "quest_index": best_index,
+                "url": candidate["url"],
+                "alt": candidate["alt"],
+                "score": best_score,
+            }
+    return [best_by_task[index] for index in sorted(best_by_task)]
+
+
+def _fetch_image_bytes(url: str) -> bytes:
+    parsed = urllib.parse.urlparse(url)
+    if (parsed.scheme != "https"
+            or parsed.netloc.lower() not in ("cotlpocketlab.com", "www.cotlpocketlab.com")
+            or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\\.(?:jpe?g|png|webp)", parsed.path, re.I)):
+        raise ValueError("رابط صورة المهمة ليس من مصدر الأدلة المعتمد")
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; SkyChannelBot/1.0)",
+        "Referer": DAILY_QUEST_GUIDE_URL,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    })
+    with urllib.request.urlopen(req, timeout=35) as response:
+        return response.read()
+
+
+def build_daily_quest_collage(q: dict) -> str | None:
+    """Create one attributed image containing only today's confidently matched quest guides."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageOps
+    except ImportError as exc:
+        raise RuntimeError("Pillow is required for the daily quest image collage") from exc
+
+    matches = match_daily_quest_images(q)
+    if not matches:
+        print("لم تُعثر على صور موثوقة مطابقة لمهام اليوم؛ لن تُستخدم صور بديلة.", file=sys.stderr)
+        return None
+
+    loaded = []
+    for match in matches:
+        try:
+            image = Image.open(BytesIO(_fetch_image_bytes(match["url"]))).convert("RGB")
+            loaded.append((match["quest_index"], image))
+        except Exception as exc:
+            print("تعذّر تحميل صورة المهمة رقم", match["quest_index"] + 1, exc, file=sys.stderr)
+    if not loaded:
+        return None
+
+    columns = 2
+    rows = (len(loaded) + columns - 1) // columns
+    tile_w, tile_h, gap, margin = 760, 570, 24, 32
+    canvas = Image.new("RGB", (margin * 2 + columns * tile_w + gap,
+                               margin * 2 + rows * tile_h + gap * (rows - 1)),
+                       (18, 24, 34))
+    draw = ImageDraw.Draw(canvas)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+    except OSError:
+        font = ImageFont.load_default()
+
+    for position, (quest_index, source_image) in enumerate(loaded):
+        col, row = position % columns, position // columns
+        x = margin + col * (tile_w + gap)
+        y = margin + row * (tile_h + gap)
+        draw.rounded_rectangle((x, y, x + tile_w, y + tile_h),
+                               radius=18, fill=(35, 44, 58))
+        draw.text((x + 24, y + 16), f"QUEST {quest_index + 1}",
+                  fill=(255, 255, 255), font=font)
+        fitted = ImageOps.contain(source_image, (tile_w - 40, tile_h - 92),
+                                  method=Image.Resampling.LANCZOS)
+        image_x = x + (tile_w - fitted.width) // 2
+        image_y = y + 72 + (tile_h - 82 - fitted.height) // 2
+        canvas.paste(fitted, (image_x, image_y))
+
+    temp = tempfile.NamedTemporaryFile(prefix="sky-quests-", suffix=".jpg", delete=False)
+    temp_path = temp.name
+    temp.close()
+    canvas.save(temp_path, format="JPEG", quality=88, optimize=True)
+    return temp_path
+
+
+def tg_send_photo_file(photo_path: str, caption: str, token: str, chat: str) -> dict:
+    """Upload a locally composed quest collage to Telegram as one companion message."""
+    boundary = "----SkyChannel" + os.urandom(12).hex()
+    with open(photo_path, "rb") as photo:
+        photo_bytes = photo.read()
+    chunks = []
+    def field(name: str, value: str):
+        chunks.extend([
+            f"--{boundary}\\r\\n".encode(),
+            f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'.encode(),
+            value.encode("utf-8"), b"\\r\\n",
+        ])
+    field("chat_id", chat)
+    field("caption", caption[:1024])
+    chunks.extend([
+        f"--{boundary}\\r\\n".encode(),
+        b'Content-Disposition: form-data; name="photo"; filename="daily-quest-guides.jpg"\\r\\n',
+        b"Content-Type: image/jpeg\\r\\n\\r\\n",
+        photo_bytes, b"\\r\\n",
+        f"--{boundary}--\\r\\n".encode(),
+    ])
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data=b"".join(chunks),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
             payload = response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         payload = exc.read().decode("utf-8", "replace")
@@ -1431,25 +1663,59 @@ def main():
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
         photo_message_id = None
-        photo_url = s.get("variation_image_url") or s.get("image_url")
-        # Leave one daily slot for the text; send the optional photo only if
-        # the combined text + photo can still fit under the real-message cap.
-        if photo_url and daily_message_count(today_key) < MAX_DAILY_POSTS - 1:
-            if s.get("variation_image_url"):
-                photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
-            else:
-                photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
-            try:
-                photo_result = tg_send_photo(photo_url, photo_caption, token, channel)
-                if tg_message_ok(photo_result):
-                    photo_message_id = photo_result["result"]["message_id"]
+        photo_kind = None
+        collage_path = None
+        try:
+            collage_path = build_daily_quest_collage(q)
+            if collage_path:
+                collage_caption = (
+                    "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\\n"
+                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky.\\n"
+                    + DAILY_QUEST_GUIDE_URL
+                )
+                collage_result = tg_send_photo_file(
+                    collage_path, collage_caption, token, channel
+                )
+                if tg_message_ok(collage_result):
+                    photo_message_id = collage_result["result"]["message_id"]
+                    photo_kind = "quests"
                 else:
-                    print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", photo_result.get("description"), file=sys.stderr)
-            except Exception as exc:
-                print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", exc, file=sys.stderr)
-        save_state(PUB_STATE, {"day": today_key, "slot": "tasks",
-                               "message_id": r["result"]["message_id"],
-                               "shard_photo_message_id": photo_message_id})
+                    print("تعذّر إرسال صور المهام؛ سيُجرّب إرسال صورة الشظية فقط:",
+                          collage_result.get("description"), file=sys.stderr)
+        except Exception as exc:
+            print("تعذّر تجهيز صور المهام؛ سيُجرّب إرسال صورة الشظية فقط:", exc, file=sys.stderr)
+        finally:
+            if collage_path and os.path.exists(collage_path):
+                try:
+                    os.unlink(collage_path)
+                except OSError:
+                    pass
+
+        # A single companion image is allowed: prefer the quest collage, otherwise
+        # keep the existing optional shard guide photo. Both count as one real message.
+        if photo_message_id is None:
+            photo_url = s.get("variation_image_url") or s.get("image_url")
+            if photo_url and daily_message_count(today_key) < MAX_DAILY_POSTS - 1:
+                if s.get("variation_image_url"):
+                    photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
+                else:
+                    photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
+                try:
+                    photo_result = tg_send_photo(photo_url, photo_caption, token, channel)
+                    if tg_message_ok(photo_result):
+                        photo_message_id = photo_result["result"]["message_id"]
+                        photo_kind = "shard"
+                    else:
+                        print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", photo_result.get("description"), file=sys.stderr)
+                except Exception as exc:
+                    print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", exc, file=sys.stderr)
+
+        save_state(PUB_STATE, {
+            "day": today_key, "slot": "tasks",
+            "message_id": r["result"]["message_id"],
+            "quest_photo_message_id": photo_message_id if photo_kind == "quests" else None,
+            "shard_photo_message_id": photo_message_id if photo_kind == "shard" else None,
+        })
         mark_daily_published(
             today_key, "tasks", r["result"]["message_id"],
             extra_message_id=photo_message_id,
