@@ -330,8 +330,8 @@ def enrich_shard_library(shard: dict) -> dict:
 def extract_page_image_url(page: str) -> str | None:
     """Find a page's Open Graph image without downloading or rehosting it."""
     patterns = (
-        r'<meta[^>]+property=["\\']og:image["\\'][^>]+content=["\\']([^"\\']+)["\\']',
-        r'<meta[^>]+content=["\\']([^"\\']+)["\\'][^>]+property=["\\']og:image["\\']',
+        r"""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""",
+        r"""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""",
     )
     for pattern in patterns:
         match = re.search(pattern, page, flags=re.I)
