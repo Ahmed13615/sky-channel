@@ -75,5 +75,41 @@ class ShardGuidanceTests(unittest.TestCase):
         }))
 
 
+
+    def test_curated_library_matches_exact_area_and_shard_color(self):
+        shard = sky.enrich_shard_library({
+            "place_jp": "峡谷 > スケートリンク",
+            "kind_jp": "黒",
+        })
+        self.assertEqual(shard["library_location"]["id"], "valley_rink")
+        self.assertGreaterEqual(len(shard["route_ar"]), 2)
+        self.assertEqual(shard["image_page"], "https://9-bit.jp/skygold/23856/")
+
+    def test_curated_library_disambiguates_vault_variants_by_color(self):
+        black = sky.enrich_shard_library({
+            "place_jp": "書庫 > 星月夜の砂漠",
+            "kind_jp": "黒",
+        })
+        red = sky.enrich_shard_library({
+            "place_jp": "書庫 > 星月夜の砂漠",
+            "kind_jp": "赤",
+        })
+        self.assertEqual(black["library_location"]["id"], "vault_desert_rose")
+        self.assertEqual(red["library_location"]["id"], "vault_desert_ship")
+
+    def test_extract_page_image_url_supports_both_meta_attribute_orders(self):
+        self.assertEqual(
+            sky.extract_page_image_url(
+                '<meta property="og:image" content="https://img.example/shard.jpg">'
+            ),
+            "https://img.example/shard.jpg",
+        )
+        self.assertEqual(
+            sky.extract_page_image_url(
+                '<meta content="https://img.example/shard2.jpg" property="og:image">'
+            ),
+            "https://img.example/shard2.jpg",
+        )
+
 if __name__ == "__main__":
     unittest.main()
