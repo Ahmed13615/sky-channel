@@ -572,9 +572,18 @@ def can_publish_daily(day: str, slot: str) -> bool:
     return slot not in published and daily_message_count(day) < MAX_DAILY_POSTS
 
 
-def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
+def mark_daily_published(
+    day: str,
+    slot: str,
+    message_id: int | str | None = None,
+    extra_message_id: int | str | None = None,
+) -> None:
+    """Atomically record a post and any confirmed companion message."""
     if not isinstance(slot, str) or not slot:
         raise ValueError("نوع المنشور غير صالح.")
+    if extra_message_id is not None and (
+            not isinstance(extra_message_id, (int, str)) or not str(extra_message_id)):
+        raise ValueError("معرّف الرسالة الإضافية غير صالح.")
     state = load_state(DAILY_STATE)
     same_day = state.get("day") == day
     published = list(state_string_list(state, "published", DAILY_STATE)) if same_day else []
@@ -584,40 +593,33 @@ def mark_daily_published(day: str, slot: str, message_id: int | str | None = Non
             or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_ids.items())):
         raise RuntimeError("معرّفات الرسائل اليومية غير صالحة؛ أوقف النشر.")
     message_ids = dict(raw_ids)
-    if slot not in published:
-        if message_count >= MAX_DAILY_POSTS:
-            raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
+    extra_ids = state.get("extra_message_ids", []) if same_day else []
+    if (not isinstance(extra_ids, list)
+            or any(not isinstance(value, str) for value in extra_ids)
+            or len(extra_ids) != len(set(extra_ids))):
+        raise RuntimeError("سجل الرسائل الإضافية غير صالح؛ أوقف النشر.")
+    extra_ids = list(extra_ids)
+
+    add_slot = slot not in published
+    add_extra = extra_message_id is not None and str(extra_message_id) not in extra_ids
+    needed = int(add_slot) + int(add_extra)
+    if message_count + needed > MAX_DAILY_POSTS:
+        raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
+    if add_slot:
         published.append(slot)
-        message_count += 1
     if message_id is not None:
         message_ids[slot] = str(message_id)
-    save_state(DAILY_STATE, {
+    if add_extra:
+        extra_ids.append(str(extra_message_id))
+    state_out = {
         "day": day,
         "published": published,
         "message_ids": message_ids,
-        "message_count": message_count,
-    })
-
-
-def mark_daily_extra_message(day: str, message_id: int | str) -> None:
-    """Record a confirmed extra Telegram message, such as the shard infographic."""
-    if not isinstance(message_id, (int, str)) or not str(message_id):
-        raise ValueError("معرّف الرسالة الإضافية غير صالح.")
-    state = load_state(DAILY_STATE)
-    if state.get("day") != day:
-        raise RuntimeError("لا يوجد سجل يومي مطابق لتسجيل الرسالة الإضافية.")
-    count = daily_message_count(day)
-    if count >= MAX_DAILY_POSTS:
-        raise RuntimeError("تم بلوغ الحد اليومي؛ لا يمكن تسجيل رسالة إضافية.")
-    extra_ids = state.get("extra_message_ids", [])
-    if (not isinstance(extra_ids, list)
-            or any(not isinstance(value, str) for value in extra_ids)):
-        raise RuntimeError("سجل الرسائل الإضافية غير صالح؛ أوقف النشر.")
-    extra_ids = list(extra_ids)
-    extra_ids.append(str(message_id))
-    state["extra_message_ids"] = extra_ids
-    state["message_count"] = count + 1
-    save_state(DAILY_STATE, state)
+        "message_count": message_count + needed,
+    }
+    if extra_ids:
+        state_out["extra_message_ids"] = extra_ids
+    save_state(DAILY_STATE, state_out)
 
 
 # ---------- news ----------
@@ -1424,7 +1426,9 @@ def main():
             sys.exit(1)
         photo_message_id = None
         photo_url = s.get("variation_image_url") or s.get("image_url")
-        if photo_url:
+        # Leave one daily slot for the text; send the optional photo only if
+        # the combined text + photo can still fit under the real-message cap.
+        if photo_url and daily_message_count(today_key) < MAX_DAILY_POSTS - 1:
             if s.get("variation_image_url"):
                 photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
             else:
@@ -1440,9 +1444,10 @@ def main():
         save_state(PUB_STATE, {"day": today_key, "slot": "tasks",
                                "message_id": r["result"]["message_id"],
                                "shard_photo_message_id": photo_message_id})
-        mark_daily_published(today_key, "tasks", r["result"]["message_id"])
-        if photo_message_id is not None:
-            mark_daily_extra_message(today_key, photo_message_id)
+        mark_daily_published(
+            today_key, "tasks", r["result"]["message_id"],
+            extra_message_id=photo_message_id,
+        )
         print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
     # المنشور الثاني: الأحداث النشطة مجتمعة في رسالة واحدة.
