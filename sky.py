@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.request
 import urllib.parse
@@ -425,15 +426,46 @@ def build_events_post(evts: list[dict]) -> str:
 
 
 def load_state(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    """Load state without silently treating corruption as an empty publication history."""
+    if not path.exists():
         return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"ملف الحالة تالف أو غير قابل للقراءة: {path}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"تنسيق ملف الحالة غير صالح: {path}")
+    return data
+
+
+def state_string_list(state: dict, key: str, path: Path) -> list[str]:
+    """Validate persisted string-list fields before using them for deduplication."""
+    value = state.get(key, [])
+    if (not isinstance(value, list)
+            or any(not isinstance(item, str) or not item for item in value)
+            or len(value) != len(set(value))):
+        raise RuntimeError(f"حقل {key} في ملف الحالة غير صالح: {path}")
+    return value
 
 
 def save_state(path: Path, data: dict) -> None:
+    """Write state atomically so an interrupted run cannot leave truncated JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=1)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as temp:
+            temp_path = Path(temp.name)
+            temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
 
 
 # ---------- daily publication limit ----------
@@ -443,7 +475,12 @@ MAX_DAILY_POSTS = 3
 
 def daily_posts(day: str) -> list[str]:
     state = load_state(DAILY_STATE)
-    return list(state.get("published", [])) if state.get("day") == day else []
+    if state.get("day") != day:
+        return []
+    published = state_string_list(state, "published", DAILY_STATE)
+    if len(published) > MAX_DAILY_POSTS:
+        raise RuntimeError("سجل المنشورات اليومية غير صالح؛ أوقف النشر لمنع التكرار.")
+    return published
 
 
 def can_publish_daily(day: str, slot: str) -> bool:
@@ -452,10 +489,19 @@ def can_publish_daily(day: str, slot: str) -> bool:
 
 
 def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
+    if not isinstance(slot, str) or not slot:
+        raise ValueError("نوع المنشور غير صالح.")
     state = load_state(DAILY_STATE)
-    published = list(state.get("published", [])) if state.get("day") == day else []
-    message_ids = dict(state.get("message_ids", {})) if state.get("day") == day else {}
-    if slot not in published and len(published) < MAX_DAILY_POSTS:
+    same_day = state.get("day") == day
+    published = list(state_string_list(state, "published", DAILY_STATE)) if same_day else []
+    raw_ids = state.get("message_ids", {}) if same_day else {}
+    if (not isinstance(raw_ids, dict)
+            or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_ids.items())):
+        raise RuntimeError("معرّفات الرسائل اليومية غير صالحة؛ أوقف النشر.")
+    message_ids = dict(raw_ids)
+    if slot not in published:
+        if len(published) >= MAX_DAILY_POSTS:
+            raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
         published.append(slot)
     if message_id is not None:
         message_ids[slot] = str(message_id)
@@ -547,6 +593,105 @@ OFFICIAL_HELPSHIFT_URL = (
     "section/110-patch-notes/"
 )
 
+OFFICIAL_BLOG_URL = "https://www.thatskygame.com/news/"
+
+
+def _html_tag_attributes(tag: str) -> dict[str, str]:
+    """Parse HTML attributes without depending on their order."""
+    attrs = {}
+    for match in re.finditer(
+            r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+            tag, flags=re.I):
+        name = match.group(1).lower()
+        value = next((part for part in match.groups()[1:] if part is not None), "")
+        attrs[name] = html.unescape(value).strip()
+    return attrs
+
+
+def _blog_meta(page: str, key: str) -> str:
+    for tag in re.findall(r"<meta\b[^>]*>", page, flags=re.I):
+        attrs = _html_tag_attributes(tag)
+        if attrs.get("property", "").lower() == key.lower() or attrs.get("name", "").lower() == key.lower():
+            return attrs.get("content", "")
+    return ""
+
+
+def parse_official_blog_links(page: str) -> list[str]:
+    """Extract canonicalized article URLs from the official Sky News section."""
+    out, seen = [], set()
+    for href in re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\']', page, flags=re.I):
+        url = urllib.parse.urljoin(OFFICIAL_BLOG_URL, html.unescape(href))
+        parsed = urllib.parse.urlparse(url)
+        if (parsed.scheme.lower() != "https"
+                or parsed.hostname is None
+                or parsed.hostname.lower() not in ("thatskygame.com", "www.thatskygame.com")
+                or parsed.port not in (None, 443)
+                or not parsed.path.startswith("/news/")
+                or parsed.path.rstrip("/") == "/news"):
+            continue
+        canonical = urllib.parse.urlunparse((
+            "https", "www.thatskygame.com", parsed.path.rstrip("/") + "/", "", "", ""
+        ))
+        if canonical not in seen:
+            seen.add(canonical)
+            out.append(canonical)
+    return out
+
+
+def parse_official_blog_timestamp(page: str) -> str:
+    """Read publication time from metadata regardless of HTML attribute order."""
+    raw = (_blog_meta(page, "article:published_time")
+           or _blog_meta(page, "datePublished"))
+    if not raw:
+        for tag in re.findall(r"<time\b[^>]*>", page, flags=re.I):
+            raw = _html_tag_attributes(tag).get("datetime", "")
+            if raw:
+                break
+    if not raw:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        return ""
+
+
+def official_blog_entries() -> list[dict]:
+    """Fetch dated posts from Sky's first-party news blog."""
+    try:
+        listing = fetch(OFFICIAL_BLOG_URL, tries=1)
+    except Exception as exc:
+        print("تعذّر جلب مدونة Sky الرسمية:", exc, file=sys.stderr)
+        return []
+    out = []
+    for url in parse_official_blog_links(listing)[:1]:
+        try:
+            page = fetch(url, tries=1)
+            title_source = _blog_meta(page, "og:title")
+            if not title_source:
+                title_match = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
+                title_source = title_match.group(1) if title_match else ""
+            if not title_source:
+                continue
+            title_source = clean(title_source)
+            title_source = re.sub(r"\s*(?:\||-)\s*That Sky Game.*$", "", title_source, flags=re.I).strip()
+            desc_source = clean(_blog_meta(page, "og:description")
+                                or _blog_meta(page, "description"))
+            ts = parse_official_blog_timestamp(page)
+            if not title_source or not ts:
+                continue
+            out.append({
+                "url": url, "title_source": title_source,
+                "desc_source": desc_source[:700], "ts": ts,
+                "source": "مدونة Sky الرسمية", "img": "",
+                "source_lang": "auto",
+            })
+        except Exception as exc:
+            print("تعذّر جلب مقال مدونة Sky:", url, exc, file=sys.stderr)
+    return out
+
 
 def _official_date_from_title(title: str) -> str:
     """استخراج تاريخ منشور مركز الدعم من عنوانه؛ نرفض المقال بلا تاريخ واضح."""
@@ -633,8 +778,9 @@ def official_news_entries() -> list[dict]:
         out.extend(parse_helpshift_entries(page))
     except Exception as exc:
         print("تعذّر جلب ملاحظات التحديث الرسمية:", exc, file=sys.stderr)
+    out.extend(official_blog_entries())
 
-    # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم بعنوان متطابق.
+    # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم والمدونة الرسمية بعنوان متطابق.
     unique = {}
     for item in out:
         # Unicode-aware normalization keeps Japanese and other non-Latin titles distinct.
@@ -642,7 +788,9 @@ def official_news_entries() -> list[dict]:
         if not key:
             key = item["url"].rstrip("/").casefold()
         current = unique.get(key)
-        if not current or "مركز دعم" in item["source"]:
+        if (not current
+                or "مدونة Sky الرسمية" in item["source"]
+                or ("مركز دعم" in item["source"] and "مدونة Sky الرسمية" not in current["source"])):
             unique[key] = item
     return list(unique.values())
 
@@ -650,6 +798,10 @@ def official_news_entries() -> list[dict]:
 def get_news(limit: int = 3) -> list[dict]:
     """أخبار جديدة من المصادر الرسمية أولاً ثم 9-bit؛ أول تشغيل يسجل الموجود بلا نشر."""
     state = load_state(NEWS_STATE)
+    saved_items = state.get("items", [])
+    if (not isinstance(saved_items, list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("url"), str) for item in saved_items)):
+        raise RuntimeError("قائمة الأخبار المحفوظة غير صالحة؛ أوقف النشر.")
     try:
         entries = sitemap_entries()
     except Exception as exc:
@@ -664,18 +816,27 @@ def get_news(limit: int = 3) -> list[dict]:
         state["seen"] = list(dict.fromkeys(all_urls))
         state.setdefault("items", [])
         state["official_seeded"] = True
+        state["blog_seeded"] = any("مدونة Sky الرسمية" in e.get("source", "") for e in official)
         save_state(NEWS_STATE, state)
         print(f"الأخبار: أول تشغيل — سجّلت {len(state['seen'])} مقال بلا نشر", file=sys.stderr)
         return []
 
-    # عند إدخال المصادر الرسمية لأول مرة، نثبت خط البداية الحالي كي لا ننشر أرشيفاً قديماً.
+    # عند إدخال المصادر الرسمية لأول مرة، نثبت خط البداية الحالي كي لا ننشر الأرشيف.
     if official and not state.get("official_seeded"):
         state["seen"] = list(dict.fromkeys(state.get("seen", []) + [e["url"] for e in official]))
         state["official_seeded"] = True
         save_state(NEWS_STATE, state)
         print(f"الأخبار الرسمية: تم تسجيل {len(official)} إعلان حالي كخط بداية بلا نشر", file=sys.stderr)
 
-    known = set(state.get("seen", []))
+    # إضافة المدونة لأول مرة: سجّل الموجود حالياً كخط بداية، لا كأخبار جديدة.
+    blog_items = [e for e in official if "مدونة Sky الرسمية" in e.get("source", "")]
+    if blog_items and not state.get("blog_seeded"):
+        state["seen"] = list(dict.fromkeys(state.get("seen", []) + [e["url"] for e in blog_items]))
+        state["blog_seeded"] = True
+        save_state(NEWS_STATE, state)
+        print(f"مدونة Sky: تم تسجيل {len(blog_items)} مقال حالي كخط بداية بلا نشر", file=sys.stderr)
+
+    known = set(state_string_list(state, "seen", NEWS_STATE))
     skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
     out: list[dict] = []
@@ -737,7 +898,8 @@ def get_news(limit: int = 3) -> list[dict]:
         out.append(item)
 
     if skipped:
-        state["seen"] = list(dict.fromkeys(state.get("seen", []) + skipped))
+        current_seen = state_string_list(state, "seen", NEWS_STATE)
+        state["seen"] = list(dict.fromkeys(current_seen + skipped))
         save_state(NEWS_STATE, state)
     out.sort(key=news_sort_key, reverse=True)
     return out[:max(0, limit)]
@@ -766,9 +928,17 @@ def news_priority(item: dict) -> int:
     return 1
 
 
-def news_sort_key(item: dict) -> tuple[int, str, str]:
-    """الأعلى أولوية أولاً، ثم الأحدث، ثم الرابط لكسر التعادل بشكل ثابت."""
-    return (news_priority(item), item.get("ts", ""), item.get("url", ""))
+def news_sort_key(item: dict) -> tuple[float, int, str]:
+    """الأحدث أولاً بعد توحيد التوقيت إلى UTC؛ الأولوية تكسر التعادل."""
+    raw_ts = item.get("ts", "")
+    try:
+        parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        timestamp = parsed.astimezone(timezone.utc).timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        timestamp = 0.0
+    return (timestamp, news_priority(item), item.get("url", ""))
 
 
 def build_news_post(n: dict) -> str:
@@ -787,8 +957,12 @@ def build_news_post(n: dict) -> str:
 def note_news(items: list[dict]) -> None:
     """يسجّل الأخبار المنشورة للموقع (آخر ٣٠)."""
     state = load_state(NEWS_STATE)
-    state["seen"] = list(dict.fromkeys(state.get("seen", []) + [i["url"] for i in items]))
+    seen = state_string_list(state, "seen", NEWS_STATE)
+    state["seen"] = list(dict.fromkeys(seen + [i["url"] for i in items]))
     have = state.get("items", [])
+    if (not isinstance(have, list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("url"), str) for item in have)):
+        raise RuntimeError("قائمة الأخبار المحفوظة غير صالحة؛ أوقف النشر.")
     have = [x for x in have if x.get("url") not in {i["url"] for i in items}]
     have = [{"url": i["url"], "title": i["title"], "desc": i.get("desc", ""), "ts": i.get("ts", "")}
             for i in items] + have
@@ -947,15 +1121,34 @@ def tg_message_ok(response: dict) -> bool:
 
 
 def tg_send(text: str, token: str, chat: str) -> dict:
+    """Send plain text and normalize Telegram HTTP error responses."""
+    if u16(text) > 4096:
+        raise ValueError("نص الرسالة يتجاوز حد تيليجرام البالغ 4096 وحدة UTF-16")
     data = urllib.parse.urlencode({
         "chat_id": chat,
         "text": text,
-        "parse_mode": "Markdown",
         "disable_web_page_preview": "true",
     }).encode()
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-    with urllib.request.urlopen(req, timeout=40) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=40) as response:
+            payload = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read().decode("utf-8", "replace")
+        try:
+            result = json.loads(payload)
+        except (TypeError, ValueError):
+            result = {"ok": False, "description": f"Telegram HTTP {exc.code}"}
+        result.setdefault("ok", False)
+        result.setdefault("error_code", exc.code)
+        return result
+    try:
+        result = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("استجابة تيليجرام ليست JSON صالحاً") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("استجابة تيليجرام غير متوقعة")
+    return result
 
 
 def u16(s: str) -> int:
@@ -1080,6 +1273,9 @@ def main():
 
     # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
     if task_allowed:
+        if u16(post) > 4096:
+            print("نص المهام والشظايا يتجاوز حد تيليجرام؛ لم يُرسل.", file=sys.stderr)
+            sys.exit(1)
         r = tg_send(post, token, channel)
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
@@ -1093,7 +1289,7 @@ def main():
     if evs:
         keys = [f"{e['link']}|{e['start']:%Y-%m-%d}" for e in evs]
         state = load_state(EV_STATE)
-        posted = state.get("posted", [])
+        posted = state_string_list(state, "posted", EV_STATE)
         fresh = [k for k in keys if k not in posted]
         if fresh and can_publish_daily(today_key, "events"):
             if u16(ev_post) > 4096:
