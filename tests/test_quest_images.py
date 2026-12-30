@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import sky
 
@@ -16,6 +16,22 @@ class DailyQuestImageTests(unittest.TestCase):
         self.assertEqual(images[0]["url"],
                          "https://cotlpocketlab.com/daily-guide/abc123-t.jpg")
         self.assertEqual(images[1]["alt"], "Ride a giant manta")
+
+    @patch("sky.urllib.request.urlopen")
+    def test_rejects_oversized_remote_image_before_reading(self, urlopen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.headers = {
+            "Content-Length": str(sky.MAX_DAILY_QUEST_IMAGE_BYTES + 1)
+        }
+        urlopen.return_value = response
+
+        with self.assertRaisesRegex(ValueError, "تتجاوز الحد المسموح"):
+            sky._fetch_image_bytes(
+                "https://cotlpocketlab.com/daily-guide/abc123-t.jpg"
+            )
+        response.read.assert_not_called()
+
 
     def test_matches_images_by_translated_task_text_not_page_position(self):
         page = """
