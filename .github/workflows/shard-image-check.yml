@@ -32,14 +32,14 @@ jobs:
           with urllib.request.urlopen(request, timeout=25) as response:
               status = response.status
               content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-              data = response.read(32)
+              data = response.read()
 
           if status != 200:
               raise SystemExit(f"FAIL: HTTP status was {status}")
           if content_type != "image/webp":
               raise SystemExit(f"FAIL: expected image/webp, received {content_type!r}")
-          if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+          if not data or len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
               raise SystemExit("FAIL: response body does not have a WebP signature")
 
-          print(f"PASS: HTTP {status}; Content-Type={content_type}; WebP signature valid; URL={url}")
+          print(f"PASS: HTTP {status}; Content-Type={content_type}; bytes={len(data)}; WebP signature valid; URL={url}")
           PY
