@@ -152,7 +152,7 @@ def calculate_shard(day: date, override: dict | None = None) -> dict:
         reward = REWARD_BY_MAP.get(map_id, group.get("reward"))
 
     times_jp = [
-        f"{item['start']:%H:%M}～{item['end']:%H:%M}"
+        f"{item['land']:%H:%M}～{item['end']:%H:%M}"
         for item in occurrences
     ] if has_shard else []
     return {
