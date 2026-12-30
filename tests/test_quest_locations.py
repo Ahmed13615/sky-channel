@@ -80,7 +80,7 @@ class DailyQuestLocationTests(unittest.TestCase):
             quests, source = sky.get_quests(wait=0)
 
         self.assertIsNone(quests)
-        self.assertEqual(source, " ")
+        self.assertEqual(source, "")
 
     def test_post_does_not_replace_missing_location_with_general_realm(self):
         q = {
