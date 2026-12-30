@@ -593,6 +593,82 @@ OFFICIAL_HELPSHIFT_URL = (
     "section/110-patch-notes/"
 )
 
+OFFICIAL_BLOG_URL = "https://www.thatskygame.com/news/"
+
+
+def parse_official_blog_links(page: str) -> list[str]:
+    """Extract only article URLs from the official Sky News section."""
+    out, seen = [], set()
+    for href in re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\']', page, flags=re.I):
+        url = urllib.parse.urljoin(OFFICIAL_BLOG_URL, html.unescape(href))
+        parsed = urllib.parse.urlparse(url)
+        if (parsed.scheme != "https"
+                or parsed.netloc.lower() not in ("thatskygame.com", "www.thatskygame.com")
+                or not parsed.path.startswith("/news/")
+                or parsed.path.rstrip("/") == "/news"):
+            continue
+        url = urllib.parse.urlunparse((parsed.scheme, parsed.netloc.lower(),
+                                      parsed.path.rstrip("/") + "/", "", "", ""))
+        if url not in seen:
+            seen.add(url)
+            out.append(url)
+    return out
+
+
+def parse_official_blog_timestamp(page: str) -> str:
+    """Read the publication timestamp from structured metadata or a time element."""
+    patterns = (
+        r'<meta[^>]+(?:property|name)=["\']article:published_time["\'][^>]+content=["\']([^"\']+)',
+        r'<meta[^>]+(?:property|name)=["\']datePublished["\'][^>]+content=["\']([^"\']+)',
+        r'<time[^>]+datetime=["\']([^"\']+)',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, page, flags=re.I)
+        if match:
+            raw = html.unescape(match.group(1)).strip()
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.astimezone(timezone.utc).isoformat()
+            except ValueError:
+                continue
+    return ""
+
+
+def official_blog_entries() -> list[dict]:
+    """Fetch dated posts from Sky's first-party news blog."""
+    try:
+        listing = fetch(OFFICIAL_BLOG_URL, tries=1)
+    except Exception as exc:
+        print("تعذّر جلب مدونة Sky الرسمية:", exc, file=sys.stderr)
+        return []
+    out = []
+    for url in parse_official_blog_links(listing)[:30]:
+        try:
+            page = fetch(url, tries=1)
+            title = (re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']*)', page, re.I)
+                     or re.search(r'<title[^>]*>(.*?)</title>', page, re.I | re.S))
+            if not title:
+                continue
+            title_source = clean(html.unescape(title.group(1)))
+            title_source = re.sub(r"\s*\|\s*That Sky Game.*$", "", title_source, flags=re.I).strip()
+            desc_match = (re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']*)', page, re.I)
+                          or re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)', page, re.I))
+            desc_source = clean(html.unescape(desc_match.group(1))) if desc_match else ""
+            ts = parse_official_blog_timestamp(page)
+            if not title_source or not ts:
+                continue
+            out.append({
+                "url": url, "title_source": title_source,
+                "desc_source": desc_source[:700], "ts": ts,
+                "source": "مدونة Sky الرسمية", "img": "",
+                "source_lang": "auto",
+            })
+        except Exception as exc:
+            print("تعذّر جلب مقال مدونة Sky:", url, exc, file=sys.stderr)
+    return out
+
 
 def _official_date_from_title(title: str) -> str:
     """استخراج تاريخ منشور مركز الدعم من عنوانه؛ نرفض المقال بلا تاريخ واضح."""
@@ -679,8 +755,9 @@ def official_news_entries() -> list[dict]:
         out.extend(parse_helpshift_entries(page))
     except Exception as exc:
         print("تعذّر جلب ملاحظات التحديث الرسمية:", exc, file=sys.stderr)
+    out.extend(official_blog_entries())
 
-    # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم بعنوان متطابق.
+    # منع الخبر نفسه إذا ظهر في Steam ومركز الدعم والمدونة الرسمية بعنوان متطابق.
     unique = {}
     for item in out:
         # Unicode-aware normalization keeps Japanese and other non-Latin titles distinct.
@@ -688,7 +765,9 @@ def official_news_entries() -> list[dict]:
         if not key:
             key = item["url"].rstrip("/").casefold()
         current = unique.get(key)
-        if not current or "مركز دعم" in item["source"]:
+        if (not current
+                or "مدونة Sky الرسمية" in item["source"]
+                or ("مركز دعم" in item["source"] and "مدونة Sky الرسمية" not in current["source"])):
             unique[key] = item
     return list(unique.values())
 
@@ -715,18 +794,27 @@ def get_news(limit: int = 3) -> list[dict]:
         state["seen"] = list(dict.fromkeys(all_urls))
         state.setdefault("items", [])
         state["official_seeded"] = True
+        state["blog_seeded"] = any("مدونة Sky الرسمية" in e.get("source", "") for e in official)
         save_state(NEWS_STATE, state)
         print(f"الأخبار: أول تشغيل — سجّلت {len(state['seen'])} مقال بلا نشر", file=sys.stderr)
         return []
 
-    # عند إدخال المصادر الرسمية لأول مرة، نثبت خط البداية الحالي كي لا ننشر أرشيفاً قديماً.
+    # عند إدخال المصادر الرسمية لأول مرة، نثبت خط البداية الحالي كي لا ننشر الأرشيف.
     if official and not state.get("official_seeded"):
         state["seen"] = list(dict.fromkeys(state.get("seen", []) + [e["url"] for e in official]))
         state["official_seeded"] = True
         save_state(NEWS_STATE, state)
         print(f"الأخبار الرسمية: تم تسجيل {len(official)} إعلان حالي كخط بداية بلا نشر", file=sys.stderr)
 
-    known = set(known_before_fetch)
+    # إضافة المدونة لأول مرة: سجّل الموجود حالياً كخط بداية، لا كأخبار جديدة.
+    blog_items = [e for e in official if "مدونة Sky الرسمية" in e.get("source", "")]
+    if blog_items and not state.get("blog_seeded"):
+        state["seen"] = list(dict.fromkeys(state.get("seen", []) + [e["url"] for e in blog_items]))
+        state["blog_seeded"] = True
+        save_state(NEWS_STATE, state)
+        print(f"مدونة Sky: تم تسجيل {len(blog_items)} مقال حالي كخط بداية بلا نشر", file=sys.stderr)
+
+    known = set(state_string_list(state, "seen", NEWS_STATE))
     skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
     out: list[dict] = []
