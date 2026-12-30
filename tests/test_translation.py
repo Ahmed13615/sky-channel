@@ -1,4 +1,7 @@
+import ast
+import re
 import unittest
+from pathlib import Path
 import urllib.error
 from email.message import Message
 from unittest.mock import patch
@@ -7,6 +10,31 @@ import translation
 
 
 class TranslationGlossaryTests(unittest.TestCase):
+    def test_glossary_source_has_no_duplicate_keys(self):
+        source = Path(translation.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        glossary = next(
+            node for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "SKY_TERMS"
+                    for target in node.targets)
+        )
+        keys = [ast.literal_eval(key) for key in glossary.value.keys]
+        self.assertEqual(len(keys), len(set(keys)), "SKY_TERMS contains duplicate keys")
+
+    def test_glossary_entries_are_nonempty(self):
+        self.assertTrue(translation.SKY_TERMS)
+        for source, arabic in translation.SKY_TERMS.items():
+            with self.subTest(source=source):
+                self.assertTrue(source.strip())
+                self.assertTrue(arabic.strip())
+
+    def test_term_matcher_checks_longer_terms_first(self):
+        expected = "|".join(
+            re.escape(term)
+            for term in sorted(translation.SKY_TERMS, key=len, reverse=True)
+        )
+        self.assertEqual(translation._TERM_RE.pattern, expected)
     def test_longest_game_term_is_protected_first(self):
         protected, replacements = translation._protect_terms("星のキャンドル")
         self.assertEqual(len(replacements), 1)
@@ -93,7 +121,7 @@ class TranslationGlossaryTests(unittest.TestCase):
             "20本のキャンドルに火を灯す": "أشعل 20 شمعة",
             "夢見の町の温泉を訪れる": "زر الينبوع الساخن في قرية الأحلام",
             "草原の洞窟にあるくつろげる横穴を訪れる": "زر المغارة الهادئة داخل كهوف مرج ضوء النهار",
-            "楽園の島々に現れた汚染された間欠泉に向かう": "توجّه إلى النافورة الحارة الملوثة في جزر الملاذ",
+            "楽園の島々に現れた汚染された間欠泉に向かう": "توجه إلى النافورة الحارة الملوثة التي ظهرت في جزر الملاذ",
             "雨林の高台広場にある想いを編む先祖の食卓を訪れる": "زر مائدة الأسلاف في ساحة المرتفعات بالغابة المخفية",
             "捨てられた地の墓所にある焚火を訪れる": "زر موقد النار في مقبرة الأرض المقفرة",
             "懇願する幼子": "الطفل المتوسّل",
