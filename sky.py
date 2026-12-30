@@ -3,7 +3,7 @@
 """الناشر التلقائي لمهام سكاي — العربي سكاي.
 
 يسحب المهام والشظايا من 9-bit.jp، يركّب المنشور بقالب القناة،
-ينشر في قناة تيليجرام كنص فقط.
+ينشر النصوص في قناة تيليجرام، وقد يرسل صورة توضيحية للشظية عند توفرها.
 
 التشغيل:
     python3 sky.py --dry-run    # يطبع المنشور ويكتب الموقع بلا نشر
@@ -555,9 +555,21 @@ def daily_posts(day: str) -> list[str]:
     return published
 
 
+def daily_message_count(day: str) -> int:
+    """Count confirmed Telegram messages, including optional shard photos."""
+    state = load_state(DAILY_STATE)
+    if state.get("day") != day:
+        return 0
+    published = state_string_list(state, "published", DAILY_STATE)
+    count = state.get("message_count", len(published))
+    if type(count) is not int or count < len(published) or count > MAX_DAILY_POSTS:
+        raise RuntimeError("عداد رسائل اليوم غير صالح؛ أوقف النشر لمنع تجاوز الحد.")
+    return count
+
+
 def can_publish_daily(day: str, slot: str) -> bool:
     published = daily_posts(day)
-    return slot not in published and len(published) < MAX_DAILY_POSTS
+    return slot not in published and daily_message_count(day) < MAX_DAILY_POSTS
 
 
 def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
@@ -566,22 +578,46 @@ def mark_daily_published(day: str, slot: str, message_id: int | str | None = Non
     state = load_state(DAILY_STATE)
     same_day = state.get("day") == day
     published = list(state_string_list(state, "published", DAILY_STATE)) if same_day else []
+    message_count = daily_message_count(day) if same_day else 0
     raw_ids = state.get("message_ids", {}) if same_day else {}
     if (not isinstance(raw_ids, dict)
             or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_ids.items())):
         raise RuntimeError("معرّفات الرسائل اليومية غير صالحة؛ أوقف النشر.")
     message_ids = dict(raw_ids)
     if slot not in published:
-        if len(published) >= MAX_DAILY_POSTS:
+        if message_count >= MAX_DAILY_POSTS:
             raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
         published.append(slot)
+        message_count += 1
     if message_id is not None:
         message_ids[slot] = str(message_id)
     save_state(DAILY_STATE, {
         "day": day,
         "published": published,
         "message_ids": message_ids,
+        "message_count": message_count,
     })
+
+
+def mark_daily_extra_message(day: str, message_id: int | str) -> None:
+    """Record a confirmed extra Telegram message, such as the shard infographic."""
+    if not isinstance(message_id, (int, str)) or not str(message_id):
+        raise ValueError("معرّف الرسالة الإضافية غير صالح.")
+    state = load_state(DAILY_STATE)
+    if state.get("day") != day:
+        raise RuntimeError("لا يوجد سجل يومي مطابق لتسجيل الرسالة الإضافية.")
+    count = daily_message_count(day)
+    if count >= MAX_DAILY_POSTS:
+        raise RuntimeError("تم بلوغ الحد اليومي؛ لا يمكن تسجيل رسالة إضافية.")
+    extra_ids = state.get("extra_message_ids", [])
+    if (not isinstance(extra_ids, list)
+            or any(not isinstance(value, str) for value in extra_ids)):
+        raise RuntimeError("سجل الرسائل الإضافية غير صالح؛ أوقف النشر.")
+    extra_ids = list(extra_ids)
+    extra_ids.append(str(message_id))
+    state["extra_message_ids"] = extra_ids
+    state["message_count"] = count + 1
+    save_state(DAILY_STATE, state)
 
 
 # ---------- news ----------
@@ -1348,7 +1384,7 @@ def main():
     if not task_allowed and not args.dry_run:
         print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
 
-    # المنشورات نصية فقط؛ لا تنزيل أو رفع صور.
+    # قد تُرسل صورة توضيحية للشظية كرسالة مستقلة؛ تُحسب ضمن حد الرسائل اليومي.
 
     # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
     evs = [] if args.no_events or publish_hour != 17 else active_events(get_events())
@@ -1377,7 +1413,7 @@ def main():
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
         sys.exit(1)
 
-    # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
+    # منشور المهام والشظايا النصي؛ قد تتبعه صورة توضيحية مستقلة تُحسب ضمن الحد اليومي.
     if task_allowed:
         if u16(post) > 4096:
             print("نص المهام والشظايا يتجاوز حد تيليجرام؛ لم يُرسل.", file=sys.stderr)
@@ -1405,6 +1441,8 @@ def main():
                                "message_id": r["result"]["message_id"],
                                "shard_photo_message_id": photo_message_id})
         mark_daily_published(today_key, "tasks", r["result"]["message_id"])
+        if photo_message_id is not None:
+            mark_daily_extra_message(today_key, photo_message_id)
         print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
     # المنشور الثاني: الأحداث النشطة مجتمعة في رسالة واحدة.
@@ -1449,7 +1487,7 @@ def main():
             print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
 
     published_today = daily_posts(today_key)
-    print(f"إجمالي منشورات اليوم المؤكدة: {len(published_today)}/{MAX_DAILY_POSTS}", file=sys.stderr)
+    print(f"إجمالي رسائل تيليجرام المؤكدة: {daily_message_count(today_key)}/{MAX_DAILY_POSTS} (أنواع المنشورات: {len(published_today)})", file=sys.stderr)
 
 
 
