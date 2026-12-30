@@ -666,7 +666,7 @@ def official_blog_entries() -> list[dict]:
         print("تعذّر جلب مدونة Sky الرسمية:", exc, file=sys.stderr)
         return []
     out = []
-    for url in parse_official_blog_links(listing)[:12]:
+    for url in parse_official_blog_links(listing)[:1]:
         try:
             page = fetch(url, tries=1)
             title_source = _blog_meta(page, "og:title")
@@ -928,9 +928,9 @@ def news_priority(item: dict) -> int:
     return 1
 
 
-def news_sort_key(item: dict) -> tuple[int, str, str]:
-    """الأعلى أولوية أولاً، ثم الأحدث، ثم الرابط لكسر التعادل بشكل ثابت."""
-    return (news_priority(item), item.get("ts", ""), item.get("url", ""))
+def news_sort_key(item: dict) -> tuple[str, int, str]:
+    """الأحدث أولاً؛ الأولوية التحريرية تكسر التعادل عند تطابق التاريخ."""
+    return (item.get("ts", ""), news_priority(item), item.get("url", ""))
 
 
 def build_news_post(n: dict) -> str:
