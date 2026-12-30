@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.request
 import urllib.parse
@@ -432,8 +433,23 @@ def load_state(path: Path) -> dict:
 
 
 def save_state(path: Path, data: dict) -> None:
+    """Write state atomically so an interrupted run cannot leave truncated JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=1)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as temp:
+            temp_path = Path(temp.name)
+            temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
 
 
 # ---------- daily publication limit ----------
@@ -947,15 +963,34 @@ def tg_message_ok(response: dict) -> bool:
 
 
 def tg_send(text: str, token: str, chat: str) -> dict:
+    """Send plain text and normalize Telegram HTTP error responses."""
+    if u16(text) > 4096:
+        raise ValueError("نص الرسالة يتجاوز حد تيليجرام البالغ 4096 وحدة UTF-16")
     data = urllib.parse.urlencode({
         "chat_id": chat,
         "text": text,
-        "parse_mode": "Markdown",
         "disable_web_page_preview": "true",
     }).encode()
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-    with urllib.request.urlopen(req, timeout=40) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=40) as response:
+            payload = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read().decode("utf-8", "replace")
+        try:
+            result = json.loads(payload)
+        except (TypeError, ValueError):
+            result = {"ok": False, "description": f"Telegram HTTP {exc.code}"}
+        result.setdefault("ok", False)
+        result.setdefault("error_code", exc.code)
+        return result
+    try:
+        result = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("استجابة تيليجرام ليست JSON صالحاً") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("استجابة تيليجرام غير متوقعة")
+    return result
 
 
 def u16(s: str) -> int:
@@ -1080,6 +1115,9 @@ def main():
 
     # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
     if task_allowed:
+        if u16(post) > 4096:
+            print("نص المهام والشظايا يتجاوز حد تيليجرام؛ لم يُرسل.", file=sys.stderr)
+            sys.exit(1)
         r = tg_send(post, token, channel)
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
