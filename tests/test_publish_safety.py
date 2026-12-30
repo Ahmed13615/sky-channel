@@ -33,7 +33,7 @@ class StatePersistenceTests(unittest.TestCase):
             path.write_text(json.dumps({
                 "day": "2026-12-30", "published": "tasks"
             }), encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "سجل المنشورات اليومية غير صالح"):
+            with self.assertRaisesRegex(RuntimeError, "حقل published في ملف الحالة غير صالح"):
                 sky.daily_posts("2026-12-30")
 
 
