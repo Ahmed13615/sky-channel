@@ -288,10 +288,79 @@ def parse_shard_route(page: str) -> list[str]:
     return out[:3]
 
 
+SHARD_LIBRARY_PATH = BASE / "data" / "shard_locations.json"
+
+
+def load_shard_library() -> list[dict]:
+    """Load the curated, source-linked shard location catalogue."""
+    try:
+        data = json.loads(SHARD_LIBRARY_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print("تعذّر تحميل دليل مواقع الشظايا:", exc, file=sys.stderr)
+        return []
+    locations = data.get("locations", []) if isinstance(data, dict) else []
+    return [item for item in locations if isinstance(item, dict)]
+
+
+def enrich_shard_library(shard: dict) -> dict:
+    """Attach a pre-curated route and its image-source page to the live shard."""
+    raw = (shard.get("place_jp") or "").strip()
+    kind = shard.get("kind_jp") or ""
+    spot = raw.split(">")[-1].strip()
+    candidates = []
+    for item in load_shard_library():
+        if item.get("area_jp") and item["area_jp"] not in raw:
+            continue
+        if item.get("kind") == "red" and "赤" not in kind:
+            continue
+        if item.get("kind") == "black" and "黒" not in kind:
+            continue
+        if any(token in spot for token in item.get("match", [])):
+            candidates.append(item)
+    if candidates:
+        selected = max(candidates, key=lambda item: max(
+            (len(token) for token in item.get("match", []) if token in spot),
+            default=0))
+        shard["library_location"] = selected
+        shard["route_ar"] = selected.get("route", [])
+        shard["image_page"] = selected.get("image_page")
+    return shard
+
+
+def extract_page_image_url(page: str) -> str | None:
+    """Find a page's Open Graph image without downloading or rehosting it."""
+    patterns = (
+        r'<meta[^>]+property=["\\']og:image["\\'][^>]+content=["\\']([^"\\']+)["\\']',
+        r'<meta[^>]+content=["\\']([^"\\']+)["\\'][^>]+property=["\\']og:image["\\']',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, page, flags=re.I)
+        if match:
+            url = html.unescape(match.group(1).strip())
+            if url.startswith("https://"):
+                return url
+    return None
+
+
+def enrich_shard_image(shard: dict) -> dict:
+    """Resolve the guide's representative image for the current shard location."""
+    page_url = shard.get("place_url") or shard.get("image_page")
+    if not page_url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", page_url):
+        return shard
+    try:
+        image_url = extract_page_image_url(fetch(page_url, tries=1))
+        if image_url:
+            shard["image_url"] = image_url
+            shard["image_source_url"] = page_url
+    except Exception as exc:
+        print("تعذّر جلب صورة دليل الشظية:", exc, file=sys.stderr)
+    return shard
+
+
 def enrich_shard_route(shard: dict) -> dict:
-    """Load the exact-area guide linked by the daily shard page, if available."""
+    """Load exact-area directions from the daily guide when available."""
     url = shard.get("place_url")
-    if not url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", url):
+    if not url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", url):
         return shard
     try:
         shard["route_jp"] = parse_shard_route(fetch(url, tries=1))
@@ -316,7 +385,9 @@ def get_shards(wait: int = 0) -> dict:
                 continue
             seen = True
             if same_day_jst(s.get("range_jp")) or s["times_jp"]:
+                s = enrich_shard_library(s)
                 s = enrich_shard_route(s)
+                s = enrich_shard_image(s)
                 save_cache("shards", s)
                 return s
             if s["none"] and s.get("found") and not s.get("range_jp"):
@@ -327,9 +398,12 @@ def get_shards(wait: int = 0) -> dict:
         cached = load_cache("shards")
         if cached:
             print("استُخدمت نسخة اليوم المحفوظة (الشظايا)", file=sys.stderr)
+            cached = enrich_shard_library(cached)
             if not cached.get("route_jp"):
                 cached = enrich_shard_route(cached)
-                save_cache("shards", cached)
+            if not cached.get("image_url"):
+                cached = enrich_shard_image(cached)
+            save_cache("shards", cached)
             return cached
         if seen or time.time() >= deadline:
             return {"none": False, "unknown": True, "place_jp": None, "kind_jp": None,
@@ -1099,8 +1173,10 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         note = "🔻 الشظية السوداء تعطيك شموع عادية فقط."
     reward = shard_reward_text(s)
     tm = shard_windows(s["times_jp"])
-    route_steps = [tr(step) for step in (s.get("route_jp") or [])]
-    route_steps = [step for step in route_steps if step]
+    route_steps = list(s.get("route_ar") or [])
+    if not route_steps:
+        route_steps = [tr(step) for step in (s.get("route_jp") or [])]
+        route_steps = [step for step in route_steps if step]
 
     shard_heading = "🖤🔴 ⫷ الشــــظايا اليــــوم ⫸ 🔴🖤" if "赤" in kind else "🖤⚫ ⫷ الشــــظايا اليــــوم ⫸ ⚫🖤"
     parts += [shard_heading, LINE, "",
@@ -1160,6 +1236,35 @@ def tg_send(text: str, token: str, chat: str) -> dict:
         raise RuntimeError("استجابة تيليجرام ليست JSON صالحاً") from exc
     if not isinstance(result, dict):
         raise RuntimeError("استجابة تيليجرام غير متوقعة")
+    return result
+
+
+def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
+    """Send a source-hosted shard guide image as a separate Telegram photo."""
+    data = urllib.parse.urlencode({
+        "chat_id": chat,
+        "photo": photo_url,
+        "caption": caption[:900],
+    }).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendPhoto", data=data)
+    try:
+        with urllib.request.urlopen(req, timeout=45) as response:
+            payload = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read().decode("utf-8", "replace")
+        try:
+            result = json.loads(payload)
+        except (TypeError, ValueError):
+            result = {"ok": False, "description": f"Telegram HTTP {exc.code}"}
+        result.setdefault("ok", False)
+        result.setdefault("error_code", exc.code)
+        return result
+    try:
+        result = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("استجابة تيليجرام للصورة ليست JSON صالحاً") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("استجابة تيليجرام للصورة غير متوقعة")
     return result
 
 
@@ -1292,8 +1397,20 @@ def main():
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
+        photo_message_id = None
+        if s.get("image_url"):
+            photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
+            try:
+                photo_result = tg_send_photo(s["image_url"], photo_caption, token, channel)
+                if tg_message_ok(photo_result):
+                    photo_message_id = photo_result["result"]["message_id"]
+                else:
+                    print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", photo_result.get("description"), file=sys.stderr)
+            except Exception as exc:
+                print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", exc, file=sys.stderr)
         save_state(PUB_STATE, {"day": today_key, "slot": "tasks",
-                               "message_id": r["result"]["message_id"]})
+                               "message_id": r["result"]["message_id"],
+                               "shard_photo_message_id": photo_message_id})
         mark_daily_published(today_key, "tasks", r["result"]["message_id"])
         print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
