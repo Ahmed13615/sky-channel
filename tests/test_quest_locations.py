@@ -20,6 +20,35 @@ class DailyQuestLocationTests(unittest.TestCase):
             page = f"<table><tr><th>場所</th><td>{value}</td></tr></table>"
             self.assertIsNone(sky.parse_quest_location(page))
 
+    def test_ignores_compound_location_labels_from_shared_guide_tables(self):
+        # A quest guide can include a directory of spirits and their locations.
+        # Its "guide spirit location" column is not the location of the quest.
+        page = """
+        <table>
+          <tr><th>案内人のいる場所</th><td>雨林 > 小川</td></tr>
+        </table>
+        """
+        self.assertIsNone(sky.parse_quest_location(page))
+
+    def test_known_quest_titles_supply_only_their_explicit_area(self):
+        with patch("sky.tr", return_value="مهمة"):
+            self.assertEqual(
+                sky.translate_quest("雨林で虹のキャンドルを見つける")["location"],
+                "الغابة المخفية",
+            )
+            self.assertEqual(
+                sky.translate_quest("雨林を訪れしばしの間若木を愛でる")["location"],
+                "الغابة المخفية",
+            )
+            self.assertEqual(
+                sky.translate_quest("フレンドとハグをする")["location"],
+                "أي مكان",
+            )
+            self.assertEqual(
+                sky.translate_quest("蝕む闇を10個溶かす")["location"],
+                "أي منطقة",
+            )
+
     def test_enrich_quest_locations_keeps_only_confirmed_source_data(self):
         quests = {"quests": [
             {"id": "123", "jp": "quest one"},
@@ -35,6 +64,23 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertEqual(result["quests"][0]["location_url"], "https://9-bit.jp/skygold/123/")
         self.assertNotIn("location_jp", result["quests"][1])
         self.assertEqual(mocked.call_count, 2)
+
+    def test_get_quests_rejects_stale_same_day_cache(self):
+        stale_cache = {
+            "start": "12月29日 17時00分",
+            "quests": [
+                {"id": str(i), "jp": f"task {i}"} for i in range(4)
+            ],
+        }
+        with patch("sky.hub_links", return_value=[]), patch(
+            "sky.fetch", side_effect=RuntimeError("source unavailable")
+        ), patch("sky.load_cache", return_value=stale_cache), patch(
+            "sky.same_day_jst", return_value=False
+        ), patch("sky.time.time", return_value=100):
+            quests, source = sky.get_quests(wait=0)
+
+        self.assertIsNone(quests)
+        self.assertEqual(source, "")
 
     def test_post_does_not_replace_missing_location_with_general_realm(self):
         q = {

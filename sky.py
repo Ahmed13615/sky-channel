@@ -129,14 +129,14 @@ def parse_quest_location(page: str) -> str | None:
         if len(cells) < 2:
             continue
         key, value = cells[0][1], cells[1][1]
-        if any(label == key or label in key for label in labels):
+        if key in labels:
             value = re.sub(r"^(?:エリア|場所|マップ)[:：]?\s*", "", value).strip()
             if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
                 return value
     # Some guide pages use definition lists rather than tables.
     for match in re.finditer(r"<(?:dt|strong)[^>]*>(.*?)</(?:dt|strong)>\s*<(?:dd|p)[^>]*>(.*?)</(?:dd|p)>", page, flags=re.S):
         key, value = clean(match.group(1)), clean(match.group(2))
-        if any(label == key or label in key for label in labels):
+        if key in labels:
             if value and value not in ("不明", "なし", "全域", "各地", "–", "-"):
                 return value
     return None
@@ -259,10 +259,16 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
         cached = load_cache("quests")
         if cached:
-            print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
-            cached = enrich_quest_locations(cached)
-            save_cache("quests", cached)
-            return cached, "cache"
+            # A same-calendar-day cache can still belong to the previous game
+            # reset. Validate its quest date before ever using it for publishing.
+            cached_quests = cached.get("quests")
+            if (isinstance(cached_quests, list) and len(cached_quests) == 4
+                    and same_day_jst(cached.get("start"))):
+                print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
+                cached = enrich_quest_locations(cached)
+                save_cache("quests", cached)
+                return cached, "cache"
+            print("النسخة المحفوظة للمهام قديمة أو غير مكتملة؛ لن تُستخدم", file=sys.stderr)
         if time.time() >= deadline:
             return None, ""
         time.sleep(60)
@@ -350,6 +356,12 @@ def translate_quest(jp: str) -> dict:
             "光のかけらを30個集める": "أي مكان",
             "楽園の島々で巨大なマンタに乗る": "جزر الملاذ",
             "楽園の島々に現れた汚染された間欠泉に向かう": "جزر الملاذ",
+            # These quest titles explicitly identify their area on 9-bit.
+            "雨林で虹のキャンドルを見つける": "الغابة المخفية",
+            "雨林を訪れしばしの間若木を愛でる": "الغابة المخفية",
+            # These quests are not tied to one fixed realm.
+            "フレンドとハグをする": "أي مكان",
+            "蝕む闇を10個溶かす": "أي منطقة",
         }
         return {"emoji": "🌟", "text": ar, "location": known_locations.get(t),
                 "matched": True, "mt": True}
