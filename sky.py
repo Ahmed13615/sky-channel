@@ -1387,10 +1387,14 @@ def main():
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
         photo_message_id = None
-        if s.get("image_url"):
-            photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
+        photo_url = s.get("variation_image_url") or s.get("image_url")
+        if photo_url:
+            if s.get("variation_image_url"):
+                photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
+            else:
+                photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
             try:
-                photo_result = tg_send_photo(s["image_url"], photo_caption, token, channel)
+                photo_result = tg_send_photo(photo_url, photo_caption, token, channel)
                 if tg_message_ok(photo_result):
                     photo_message_id = photo_result["result"]["message_id"]
                 else:
