@@ -345,7 +345,7 @@ def extract_page_image_url(page: str) -> str | None:
 def enrich_shard_image(shard: dict) -> dict:
     """Resolve the guide's representative image for the current shard location."""
     page_url = shard.get("place_url") or shard.get("image_page")
-    if not page_url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", page_url):
+    if not page_url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", page_url):
         return shard
     try:
         image_url = extract_page_image_url(fetch(page_url, tries=1))
@@ -360,7 +360,7 @@ def enrich_shard_image(shard: dict) -> dict:
 def enrich_shard_route(shard: dict) -> dict:
     """Load exact-area directions from the daily guide when available."""
     url = shard.get("place_url")
-    if not url or not re.fullmatch(r"https://9-bit\\.jp/skygold/\\d+/?", url):
+    if not url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", url):
         return shard
     try:
         shard["route_jp"] = parse_shard_route(fetch(url, tries=1))
