@@ -1318,7 +1318,7 @@ class _DailyGuideImageParser(HTMLParser):
         parsed = urllib.parse.urlparse(url)
         if (parsed.scheme != "https"
                 or parsed.netloc.lower() not in ("cotlpocketlab.com", "www.cotlpocketlab.com")
-                or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\\.(?:jpe?g|png|webp)", parsed.path, re.I)):
+                or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)", parsed.path, re.I)):
             return None
         return url
 
@@ -1354,8 +1354,8 @@ def parse_daily_quest_image_links(page: str) -> list[dict]:
 
 def _quest_match_tokens(value: str) -> set[str]:
     value = unicodedata.normalize("NFKC", value or "").casefold()
-    value = re.sub(r"[\\u064b-\\u065f\\u0670\\u0640]", "", value)
-    value = re.sub(r"[^\\w\\s]", " ", value)
+    value = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", value)
+    value = re.sub(r"[^\w\s]", " ", value)
     stop = {"في", "من", "على", "إلى", "الى", "عن", "مع", "و", "ثم",
             "the", "a", "an", "to", "in", "on", "of", "and", "with", "for"}
     return {word for word in value.split() if len(word) > 1 and word not in stop}
@@ -1420,7 +1420,7 @@ def _fetch_image_bytes(url: str) -> bytes:
     parsed = urllib.parse.urlparse(url)
     if (parsed.scheme != "https"
             or parsed.netloc.lower() not in ("cotlpocketlab.com", "www.cotlpocketlab.com")
-            or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\\.(?:jpe?g|png|webp)", parsed.path, re.I)):
+            or not re.fullmatch(r"/daily-guide/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)", parsed.path, re.I)):
         raise ValueError("رابط صورة المهمة ليس من مصدر الأدلة المعتمد")
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (compatible; SkyChannelBot/1.0)",
@@ -1494,18 +1494,18 @@ def tg_send_photo_file(photo_path: str, caption: str, token: str, chat: str) -> 
     chunks = []
     def field(name: str, value: str):
         chunks.extend([
-            f"--{boundary}\\r\\n".encode(),
-            f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'.encode(),
-            value.encode("utf-8"), b"\\r\\n",
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode(),
+            value.encode("utf-8"), b"\r\n",
         ])
     field("chat_id", chat)
     field("caption", caption[:1024])
     chunks.extend([
-        f"--{boundary}\\r\\n".encode(),
-        b'Content-Disposition: form-data; name="photo"; filename="daily-quest-guides.jpg"\\r\\n',
-        b"Content-Type: image/jpeg\\r\\n\\r\\n",
-        photo_bytes, b"\\r\\n",
-        f"--{boundary}--\\r\\n".encode(),
+        f"--{boundary}\r\n".encode(),
+        b'Content-Disposition: form-data; name="photo"; filename="daily-quest-guides.jpg"\r\n',
+        b"Content-Type: image/jpeg\r\n\r\n",
+        photo_bytes, b"\r\n",
+        f"--{boundary}--\r\n".encode(),
     ])
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendPhoto",
@@ -1641,11 +1641,11 @@ def main():
 
     if args.dry_run:
         if task_allowed:
-            print("\n=== منشور المهام والشظايا (1 منشور) ===\\n" + post)
+            print("\n=== منشور المهام والشظايا (1 منشور) ===\n" + post)
         if ev_post:
-            print("\n=== منشور الأحداث (1 منشور) ===\\n" + ev_post)
+            print("\n=== منشور الأحداث (1 منشور) ===\n" + ev_post)
         for n in news[:1]:
-            print("\n=== منشور الخبر (1 منشور) ===\\n" + build_news_post(n))
+            print("\n=== منشور الخبر (1 منشور) ===\n" + build_news_post(n))
         print(f"\nالحد اليومي: {MAX_DAILY_POSTS} منشورات؛ المنشورات المرشحة لا تتجاوز ثلاثة.")
         return
 
@@ -1669,8 +1669,8 @@ def main():
             collage_path = build_daily_quest_collage(q)
             if collage_path:
                 collage_caption = (
-                    "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\\n"
-                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky.\\n"
+                    "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\n"
+                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky.\n"
                     + DAILY_QUEST_GUIDE_URL
                 )
                 collage_result = tg_send_photo_file(
