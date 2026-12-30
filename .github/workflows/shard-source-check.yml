@@ -41,5 +41,5 @@ jobs:
               print(f"Color: {result.get('kind_jp')}")
               print(f"Variation: {result.get('variation')}")
           if result.get("warning"):
-              print(f"Upstream warning present: {result['warning']}")
+              raise SystemExit(f"Upstream warning: {result['warning']} ({result.get('warningLink') or 'no details link'})")
           PY
