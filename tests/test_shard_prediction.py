@@ -51,7 +51,7 @@ class ShardPredictionTests(unittest.TestCase):
         self.assertEqual(result["map_id"], "vault.starlight")
         self.assertEqual(
             result["variation_image_url"],
-            "https://sky-shardfig.plutoy.top/infographics/map_varient_clement/vault.starlight.2.webp",
+            "https://raw.githubusercontent.com/PlutoyDev/sky-shards/production/public/infographics/map_varient_clement/vault.starlight.2.webp",
         )
 
     def test_variation_outside_map_variant_count_uses_no_variant_image(self):
