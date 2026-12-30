@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install image collage dependency
+        run: python3 -m pip install --disable-pip-version-check -r requirements.txt
+
       - name: Check Python syntax and tests
         run: |
           python3 -m py_compile sky.py translation.py tests/*.py
