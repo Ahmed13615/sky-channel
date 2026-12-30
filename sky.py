@@ -3,7 +3,7 @@
 """الناشر التلقائي لمهام سكاي — العربي سكاي.
 
 يسحب المهام والشظايا من 9-bit.jp، يركّب المنشور بقالب القناة،
-ينشر في قناة تيليجرام كنص فقط.
+ينشر النصوص في قناة تيليجرام، وقد يرسل صورة توضيحية للشظية عند توفرها.
 
 التشغيل:
     python3 sky.py --dry-run    # يطبع المنشور ويكتب الموقع بلا نشر
@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from translation import translate_jp_to_ar, translate_to_ar
+from shard_prediction import get_daily_shard
 
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
@@ -288,8 +289,77 @@ def parse_shard_route(page: str) -> list[str]:
     return out[:3]
 
 
+SHARD_LIBRARY_PATH = BASE / "data" / "shard_locations.json"
+
+
+def load_shard_library() -> list[dict]:
+    """Load the curated, source-linked shard location catalogue."""
+    try:
+        data = json.loads(SHARD_LIBRARY_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print("تعذّر تحميل دليل مواقع الشظايا:", exc, file=sys.stderr)
+        return []
+    locations = data.get("locations", []) if isinstance(data, dict) else []
+    return [item for item in locations if isinstance(item, dict)]
+
+
+def enrich_shard_library(shard: dict) -> dict:
+    """Attach a pre-curated route and its image-source page to the live shard."""
+    raw = (shard.get("place_jp") or "").strip()
+    kind = shard.get("kind_jp") or ""
+    spot = raw.split(">")[-1].strip()
+    candidates = []
+    for item in load_shard_library():
+        if item.get("area_jp") and item["area_jp"] not in raw:
+            continue
+        if item.get("kind") == "red" and "赤" not in kind:
+            continue
+        if item.get("kind") == "black" and "黒" not in kind:
+            continue
+        if any(token in spot for token in item.get("match", [])):
+            candidates.append(item)
+    if candidates:
+        selected = max(candidates, key=lambda item: max(
+            (len(token) for token in item.get("match", []) if token in spot),
+            default=0))
+        shard["library_location"] = selected
+        shard["route_ar"] = selected.get("route", [])
+        shard["image_page"] = selected.get("image_page")
+    return shard
+
+
+def extract_page_image_url(page: str) -> str | None:
+    """Find a page's Open Graph image without downloading or rehosting it."""
+    patterns = (
+        r"""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""",
+        r"""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, page, flags=re.I)
+        if match:
+            url = html.unescape(match.group(1).strip())
+            if url.startswith("https://"):
+                return url
+    return None
+
+
+def enrich_shard_image(shard: dict) -> dict:
+    """Resolve the guide's representative image for the current shard location."""
+    page_url = shard.get("place_url") or shard.get("image_page")
+    if not page_url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", page_url):
+        return shard
+    try:
+        image_url = extract_page_image_url(fetch(page_url, tries=1))
+        if image_url:
+            shard["image_url"] = image_url
+            shard["image_source_url"] = page_url
+    except Exception as exc:
+        print("تعذّر جلب صورة دليل الشظية:", exc, file=sys.stderr)
+    return shard
+
+
 def enrich_shard_route(shard: dict) -> dict:
-    """Load the exact-area guide linked by the daily shard page, if available."""
+    """Load exact-area directions from the daily guide when available."""
     url = shard.get("place_url")
     if not url or not re.fullmatch(r"https://9-bit\.jp/skygold/\d+/?", url):
         return shard
@@ -303,38 +373,28 @@ def enrich_shard_route(shard: dict) -> dict:
 
 
 def get_shards(wait: int = 0) -> dict:
-    """الشظايا: الرابط المباشر، ثم اكتشافه، ثم نسخة اليوم. فشل الكل = unknown مو «لا يوجد»."""
+    """Use Sky Shards' daily prediction + community overrides; fail closed on errors."""
     deadline = time.time() + wait
     while True:
-        urls = [SHARD_URL] + [u for u in hub_links("今日の闇の破片") if u != SHARD_URL]
-        seen = False
-        for url in urls:
-            try:
-                s = parse_shards(fetch(url))
-            except Exception as e:
-                print(f"تعذّر {url}: {e}", file=sys.stderr)
-                continue
-            seen = True
-            if same_day_jst(s.get("range_jp")) or s["times_jp"]:
-                s = enrich_shard_route(s)
-                save_cache("shards", s)
-                return s
-            if s["none"] and s.get("found") and not s.get("range_jp"):
-                # المصدر نفسه يقول اليوم «لا يوجد شظايا» — نصدّقه
-                save_cache("shards", s)
-                return s
-            print(f"صفحة {url} ما فيها بيانات شظايا", file=sys.stderr)
-        cached = load_cache("shards")
-        if cached:
-            print("استُخدمت نسخة اليوم المحفوظة (الشظايا)", file=sys.stderr)
-            if not cached.get("route_jp"):
-                cached = enrich_shard_route(cached)
-                save_cache("shards", cached)
-            return cached
-        if seen or time.time() >= deadline:
-            return {"none": False, "unknown": True, "place_jp": None, "kind_jp": None,
-                    "reward_jp": None, "times_jp": [], "range_jp": ""}
-        time.sleep(60)
+        try:
+            shard = get_daily_shard()
+            if shard.get("warning"):
+                raise RuntimeError(f"Sky Shards تحذير: {shard.get('warning')}")
+            if shard.get("none"):
+                return shard
+            shard = enrich_shard_library(shard)
+            shard = enrich_shard_route(shard)
+            shard = enrich_shard_image(shard)
+            return shard
+        except Exception as exc:
+            print(f"تعذّر التحقق من بيانات Sky Shards اليومية: {exc}", file=sys.stderr)
+            if time.time() >= deadline:
+                return {
+                    "none": False, "unknown": True, "place_jp": None,
+                    "kind_jp": None, "reward_jp": None, "times_jp": [],
+                    "range_jp": "", "source": "Sky Shards community prediction",
+                }
+            time.sleep(60)
 
 
 # ---------- translate ----------
@@ -495,33 +555,71 @@ def daily_posts(day: str) -> list[str]:
     return published
 
 
+def daily_message_count(day: str) -> int:
+    """Count confirmed Telegram messages, including optional shard photos."""
+    state = load_state(DAILY_STATE)
+    if state.get("day") != day:
+        return 0
+    published = state_string_list(state, "published", DAILY_STATE)
+    count = state.get("message_count", len(published))
+    if type(count) is not int or count < len(published) or count > MAX_DAILY_POSTS:
+        raise RuntimeError("عداد رسائل اليوم غير صالح؛ أوقف النشر لمنع تجاوز الحد.")
+    return count
+
+
 def can_publish_daily(day: str, slot: str) -> bool:
     published = daily_posts(day)
-    return slot not in published and len(published) < MAX_DAILY_POSTS
+    return slot not in published and daily_message_count(day) < MAX_DAILY_POSTS
 
 
-def mark_daily_published(day: str, slot: str, message_id: int | str | None = None) -> None:
+def mark_daily_published(
+    day: str,
+    slot: str,
+    message_id: int | str | None = None,
+    extra_message_id: int | str | None = None,
+) -> None:
+    """Atomically record a post and any confirmed companion message."""
     if not isinstance(slot, str) or not slot:
         raise ValueError("نوع المنشور غير صالح.")
+    if extra_message_id is not None and (
+            not isinstance(extra_message_id, (int, str)) or not str(extra_message_id)):
+        raise ValueError("معرّف الرسالة الإضافية غير صالح.")
     state = load_state(DAILY_STATE)
     same_day = state.get("day") == day
     published = list(state_string_list(state, "published", DAILY_STATE)) if same_day else []
+    message_count = daily_message_count(day) if same_day else 0
     raw_ids = state.get("message_ids", {}) if same_day else {}
     if (not isinstance(raw_ids, dict)
             or any(not isinstance(key, str) or not isinstance(value, str) for key, value in raw_ids.items())):
         raise RuntimeError("معرّفات الرسائل اليومية غير صالحة؛ أوقف النشر.")
     message_ids = dict(raw_ids)
-    if slot not in published:
-        if len(published) >= MAX_DAILY_POSTS:
-            raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
+    extra_ids = state.get("extra_message_ids", []) if same_day else []
+    if (not isinstance(extra_ids, list)
+            or any(not isinstance(value, str) for value in extra_ids)
+            or len(extra_ids) != len(set(extra_ids))):
+        raise RuntimeError("سجل الرسائل الإضافية غير صالح؛ أوقف النشر.")
+    extra_ids = list(extra_ids)
+
+    add_slot = slot not in published
+    add_extra = extra_message_id is not None and str(extra_message_id) not in extra_ids
+    needed = int(add_slot) + int(add_extra)
+    if message_count + needed > MAX_DAILY_POSTS:
+        raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
+    if add_slot:
         published.append(slot)
     if message_id is not None:
         message_ids[slot] = str(message_id)
-    save_state(DAILY_STATE, {
+    if add_extra:
+        extra_ids.append(str(extra_message_id))
+    state_out = {
         "day": day,
         "published": published,
         "message_ids": message_ids,
-    })
+        "message_count": message_count + needed,
+    }
+    if extra_ids:
+        state_out["extra_message_ids"] = extra_ids
+    save_state(DAILY_STATE, state_out)
 
 
 # ---------- news ----------
@@ -1029,6 +1127,8 @@ QNUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
 def shard_reward_text(shard: dict) -> str:
     """Return a grounded reward estimate; never invent a precise value for unknown areas."""
     kind = shard.get("kind_jp") or ""
+    if "赤" in kind and shard.get("reward_ac") is not None:
+        return f"{shard['reward_ac']:g} شمعة صعود"
     place = (shard.get("place_jp") or "").split(">")[-1]
     place = re.sub(r"\s+", "", place)
     if "黒" in kind:
@@ -1084,11 +1184,11 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     # "草原 > 神殿前 または 神殿下": عالم الشظية قد يختلف عن عالم المهام
     raw = (s["place_jp"] or "").strip()
     s_realm_jp, _, spot_jp = raw.partition(">")
-    s_realm = realm_ar(s_realm_jp.strip()) if spot_jp else realm
+    s_realm = s.get("realm_ar") or (realm_ar(s_realm_jp.strip()) if spot_jp else realm)
     def _place(x: str) -> str:
         return tr(x) or realm_ar(x)
 
-    place = (" أو ".join(_place(x.strip()) for x in spot_jp.split("または"))
+    place = s.get("place_ar") or (" أو ".join(_place(x.strip()) for x in spot_jp.split("または"))
              if spot_jp else (tr(raw) or "غير محدد في المصدر"))
     kind = s["kind_jp"] or ""
     if "赤" in kind:
@@ -1099,15 +1199,18 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         note = "🔻 الشظية السوداء تعطيك شموع عادية فقط."
     reward = shard_reward_text(s)
     tm = shard_windows(s["times_jp"])
-    route_steps = [tr(step) for step in (s.get("route_jp") or [])]
-    route_steps = [step for step in route_steps if step]
+    route_steps = list(s.get("route_ar") or [])
+    if not route_steps:
+        route_steps = [tr(step) for step in (s.get("route_jp") or [])]
+        route_steps = [step for step in route_steps if step]
 
     shard_heading = "🖤🔴 ⫷ الشــــظايا اليــــوم ⫸ 🔴🖤" if "赤" in kind else "🖤⚫ ⫷ الشــــظايا اليــــوم ⫸ ⚫🖤"
     parts += [shard_heading, LINE, "",
               f"🌍 العالم: {s_realm}",
               f"🗺️ الخريطة: {place}",
               f"🎨 لون الشظية: {color}",
-              f"🎁 المكافأة: {reward}", "",
+              f"🎁 المكافأة: {reward}",
+              "📌 الموقع والأوقات وفق جدول مجتمعي قابل للتغيير، وليست بيانات رسمية.", "",
               "⏰ أوقات السقوط – بتوقيت مكة المكرمة"]
     for i, t in enumerate(tm):
         parts.append(f"{QNUM[i]} {t}")
@@ -1160,6 +1263,35 @@ def tg_send(text: str, token: str, chat: str) -> dict:
         raise RuntimeError("استجابة تيليجرام ليست JSON صالحاً") from exc
     if not isinstance(result, dict):
         raise RuntimeError("استجابة تيليجرام غير متوقعة")
+    return result
+
+
+def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
+    """Send a source-hosted shard guide image as a separate Telegram photo."""
+    data = urllib.parse.urlencode({
+        "chat_id": chat,
+        "photo": photo_url,
+        "caption": caption[:900],
+    }).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendPhoto", data=data)
+    try:
+        with urllib.request.urlopen(req, timeout=45) as response:
+            payload = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        payload = exc.read().decode("utf-8", "replace")
+        try:
+            result = json.loads(payload)
+        except (TypeError, ValueError):
+            result = {"ok": False, "description": f"Telegram HTTP {exc.code}"}
+        result.setdefault("ok", False)
+        result.setdefault("error_code", exc.code)
+        return result
+    try:
+        result = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("استجابة تيليجرام للصورة ليست JSON صالحاً") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("استجابة تيليجرام للصورة غير متوقعة")
     return result
 
 
@@ -1254,7 +1386,7 @@ def main():
     if not task_allowed and not args.dry_run:
         print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
 
-    # المنشورات نصية فقط؛ لا تنزيل أو رفع صور.
+    # قد تُرسل صورة توضيحية للشظية كرسالة مستقلة؛ تُحسب ضمن حد الرسائل اليومي.
 
     # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
     evs = [] if args.no_events or publish_hour != 17 else active_events(get_events())
@@ -1283,7 +1415,7 @@ def main():
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
         sys.exit(1)
 
-    # المنشور الأول: المهام والشظايا. نرسل رسالة واحدة فقط؛ لا ألبومات أو تكملات.
+    # منشور المهام والشظايا النصي؛ قد تتبعه صورة توضيحية مستقلة تُحسب ضمن الحد اليومي.
     if task_allowed:
         if u16(post) > 4096:
             print("نص المهام والشظايا يتجاوز حد تيليجرام؛ لم يُرسل.", file=sys.stderr)
@@ -1292,9 +1424,30 @@ def main():
         if not tg_message_ok(r):
             print("فشل تأكيد منشور المهام؛ سيُعاد في التشغيل القادم.", file=sys.stderr)
             sys.exit(1)
+        photo_message_id = None
+        photo_url = s.get("variation_image_url") or s.get("image_url")
+        # Leave one daily slot for the text; send the optional photo only if
+        # the combined text + photo can still fit under the real-message cap.
+        if photo_url and daily_message_count(today_key) < MAX_DAILY_POSTS - 1:
+            if s.get("variation_image_url"):
+                photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
+            else:
+                photo_caption = "🗺️ صورة توضيحية لموقع الشظية: " + (s.get("library_location", {}).get("name") or "الموقع اليومي")
+            try:
+                photo_result = tg_send_photo(photo_url, photo_caption, token, channel)
+                if tg_message_ok(photo_result):
+                    photo_message_id = photo_result["result"]["message_id"]
+                else:
+                    print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", photo_result.get("description"), file=sys.stderr)
+            except Exception as exc:
+                print("تعذّر إرسال صورة الشظية؛ نُشر النص فقط:", exc, file=sys.stderr)
         save_state(PUB_STATE, {"day": today_key, "slot": "tasks",
-                               "message_id": r["result"]["message_id"]})
-        mark_daily_published(today_key, "tasks", r["result"]["message_id"])
+                               "message_id": r["result"]["message_id"],
+                               "shard_photo_message_id": photo_message_id})
+        mark_daily_published(
+            today_key, "tasks", r["result"]["message_id"],
+            extra_message_id=photo_message_id,
+        )
         print("تأكد نشر المهام والشظايا:", r["result"]["message_id"], file=sys.stderr)
 
     # المنشور الثاني: الأحداث النشطة مجتمعة في رسالة واحدة.
@@ -1339,7 +1492,7 @@ def main():
             print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
 
     published_today = daily_posts(today_key)
-    print(f"إجمالي منشورات اليوم المؤكدة: {len(published_today)}/{MAX_DAILY_POSTS}", file=sys.stderr)
+    print(f"إجمالي رسائل تيليجرام المؤكدة: {daily_message_count(today_key)}/{MAX_DAILY_POSTS} (أنواع المنشورات: {len(published_today)})", file=sys.stderr)
 
 
 

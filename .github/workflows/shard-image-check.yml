@@ -1,0 +1,58 @@
+name: shard-image-check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/shard-image-check.yml"
+      - "shard_prediction.py"
+      - "tests/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-public-shard-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check public variation infographic
+        run: |
+          python - <<'PY'
+          import urllib.request
+          from shard_prediction import MAPS, variation_map_url
+
+          checked = 0
+          for map_id, (_, variant_count) in MAPS.items():
+              for variation in range(variant_count):
+                  url = variation_map_url(map_id, variation)
+                  if url is None:
+                      continue
+                  request = urllib.request.Request(
+                      url,
+                      headers={
+                          "User-Agent": "sky-channel-image-check/1.0",
+                          "Accept": "image/webp,image/*;q=0.9,*/*;q=0.8",
+                      },
+                  )
+                  with urllib.request.urlopen(request, timeout=25) as response:
+                      status = response.status
+                      content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                      data = response.read()
+
+                  if status != 200:
+                      raise SystemExit(f"FAIL: {map_id}.{variation} HTTP {status}")
+                  if content_type != "image/webp":
+                      raise SystemExit(f"FAIL: {map_id}.{variation} expected image/webp, received {content_type!r}")
+                  if not data or len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+                      raise SystemExit(f"FAIL: {map_id}.{variation} is not a valid WebP response")
+                  checked += 1
+
+          if checked != 39:
+              raise SystemExit(f"FAIL: expected to check 39 map variants, checked {checked}")
+          print(f"PASS: all {checked} map variants returned HTTP 200 with valid WebP content")
+          PY
