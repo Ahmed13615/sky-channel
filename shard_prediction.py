@@ -48,6 +48,24 @@ MAPS = {
     "vault.starlight": ("صحراء ضوء النجوم", 3),
     "vault.jelly": ("خليج قناديل البحر", 2),
 }
+
+MAP_MATCH_JP = {
+    "prairie.butterfly": "蝶々の住処",
+    "prairie.cave": "洞窟",
+    "prairie.bird": "鳥の巣",
+    "prairie.island": "楽園の島々",
+    "forest.brook": "小川",
+    "forest.tree": "ツリーハウス",
+    "forest.sunny": "晴れ間",
+    "valley.rink": "スケートリンク",
+    "valley.dreams": "夢見の町",
+    "valley.hermit": "隠者の峠",
+    "wasteland.battlefield": "戦場",
+    "wasteland.ark": "忘れられた方舟",
+    "wasteland.graveyard": "墓所",
+    "vault.starlight": "星月夜の砂漠",
+}
+
 SHARD_GROUPS = (
     {"no_days": (6, 7), "maps": ("prairie.butterfly", "forest.brook", "valley.rink", "wasteland.temple", "vault.starlight"), "starts": ((1, 50), (9, 50), (17, 50)), "end_hours": 4},
     {"no_days": (7, 1), "maps": ("prairie.village", "forest.boneyard", "valley.rink", "wasteland.battlefield", "vault.starlight"), "starts": ((2, 10), (10, 10), (18, 10)), "end_hours": 4},
@@ -141,7 +159,7 @@ def calculate_shard(day: date, override: dict | None = None) -> dict:
         "none": not has_shard,
         "found": True,
         "unknown": False,
-        "place_jp": f"{REALM_JP[realm]} > {map_id}",
+        "place_jp": f"{REALM_JP[realm]} > {MAP_MATCH_JP.get(map_id, map_id)}",
         "place_ar": map_name_ar,
         "realm_ar": REALM_AR[realm],
         "realm_jp": REALM_JP[realm],
