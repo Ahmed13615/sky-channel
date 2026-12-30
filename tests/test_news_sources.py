@@ -28,6 +28,31 @@ class OfficialSkyBlogParserTests(unittest.TestCase):
             "2026-12-15T18:30:00+00:00",
         )
 
+
+    def test_blog_links_strip_query_fragment_and_normalize_host(self):
+        page = """
+        <a href="https://thatskygame.com/news/dev-texts/?ref=home#top">One</a>
+        <a href="https://www.thatskygame.com/news/dev-texts/">Duplicate</a>
+        <a href="https://thatskygame.com:444/news/not-allowed/">Bad port</a>
+        """
+        self.assertEqual(
+            sky.parse_official_blog_links(page),
+            ["https://www.thatskygame.com/news/dev-texts/"],
+        )
+
+    def test_blog_metadata_accepts_reversed_attribute_order(self):
+        page = """
+        <meta content="2026-12-15T10:30:00-08:00" property="article:published_time">
+        <meta content="Dev Texts: A Letter" property="og:title">
+        <meta content="A development update &amp; notes." name="description">
+        """
+        self.assertEqual(
+            sky.parse_official_blog_timestamp(page),
+            "2026-12-15T18:30:00+00:00",
+        )
+        self.assertEqual(sky._blog_meta(page, "og:title"), "Dev Texts: A Letter")
+        self.assertEqual(sky._blog_meta(page, "description"), "A development update & notes.")
+
     def test_blog_timestamp_rejects_missing_or_invalid_dates(self):
         self.assertEqual(sky.parse_official_blog_timestamp("<html></html>"), "")
         self.assertEqual(
