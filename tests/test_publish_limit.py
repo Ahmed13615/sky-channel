@@ -37,6 +37,14 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertEqual(sky.daily_posts(day), ["tasks"])
         self.assertEqual(sky.daily_message_count(day), 1)
 
+    def test_companion_photo_is_skipped_when_only_one_daily_slot_remains(self):
+        day = "2026-12-28"
+        self.assertTrue(sky.can_publish_companion_photo(day))
+        sky.mark_daily_published(day, "events")
+        self.assertTrue(sky.can_publish_companion_photo(day))
+        sky.mark_daily_published(day, "news")
+        self.assertFalse(sky.can_publish_companion_photo(day))
+
 
     def test_message_ids_are_saved_for_auditing(self):
         day = "2026-12-28"
