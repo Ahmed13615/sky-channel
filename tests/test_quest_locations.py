@@ -20,6 +20,35 @@ class DailyQuestLocationTests(unittest.TestCase):
             page = f"<table><tr><th>場所</th><td>{value}</td></tr></table>"
             self.assertIsNone(sky.parse_quest_location(page))
 
+    def test_ignores_compound_location_labels_from_shared_guide_tables(self):
+        # A quest guide can include a directory of spirits and their locations.
+        # Its "guide spirit location" column is not the location of the quest.
+        page = """
+        <table>
+          <tr><th>案内人のいる場所</th><td>雨林 > 小川</td></tr>
+        </table>
+        """
+        self.assertIsNone(sky.parse_quest_location(page))
+
+    def test_known_quest_titles_supply_only_their_explicit_area(self):
+        with patch("sky.tr", return_value="مهمة"):
+            self.assertEqual(
+                sky.translate_quest("雨林で虹のキャンドルを見つける")["location"],
+                "الغابة المخفية",
+            )
+            self.assertEqual(
+                sky.translate_quest("雨林を訪れしばしの間若木を愛でる")["location"],
+                "الغابة المخفية",
+            )
+            self.assertEqual(
+                sky.translate_quest("フレンドとハグをする")["location"],
+                "أي مكان",
+            )
+            self.assertEqual(
+                sky.translate_quest("蝕む闇を10個溶かす")["location"],
+                "أي منطقة",
+            )
+
     def test_enrich_quest_locations_keeps_only_confirmed_source_data(self):
         quests = {"quests": [
             {"id": "123", "jp": "quest one"},
