@@ -33,6 +33,8 @@ BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
 SHARD_URL = "https://9-bit.jp/skygold/23767/"
 DAILY_QUEST_GUIDE_URL = "https://cotlpocketlab.com/en/daily"
+MAX_DAILY_QUEST_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_DAILY_QUEST_IMAGE_PIXELS = 20_000_000
 EVENTS_URL = "https://9-bit.jp/skygold/017"
 HUB_URL = "https://www.9-bit.jp/skygold/"
 CACHE = BASE / "cache"
@@ -575,6 +577,11 @@ def daily_message_count(day: str) -> int:
 def can_publish_daily(day: str, slot: str) -> bool:
     published = daily_posts(day)
     return slot not in published and daily_message_count(day) < MAX_DAILY_POSTS
+
+
+def can_publish_companion_photo(day: str) -> bool:
+    """Reserve one of the three daily message slots for the post and its photo."""
+    return daily_message_count(day) < MAX_DAILY_POSTS - 1
 
 
 def mark_daily_published(
@@ -1428,7 +1435,18 @@ def _fetch_image_bytes(url: str) -> bytes:
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
     })
     with urllib.request.urlopen(req, timeout=35) as response:
-        return response.read()
+        content_length = response.headers.get("Content-Length")
+        if content_length:
+            try:
+                declared_size = int(content_length)
+            except ValueError as exc:
+                raise ValueError("حجم صورة دليل المهمة غير صالح") from exc
+            if declared_size > MAX_DAILY_QUEST_IMAGE_BYTES:
+                raise ValueError("صورة دليل المهمة تتجاوز الحد المسموح للحجم")
+        data = response.read(MAX_DAILY_QUEST_IMAGE_BYTES + 1)
+    if not data or len(data) > MAX_DAILY_QUEST_IMAGE_BYTES:
+        raise ValueError("حجم صورة دليل المهمة فارغ أو يتجاوز الحد المسموح")
+    return data
 
 
 def build_daily_quest_collage(q: dict) -> str | None:
@@ -1446,7 +1464,14 @@ def build_daily_quest_collage(q: dict) -> str | None:
     loaded = []
     for match in matches:
         try:
-            image = Image.open(BytesIO(_fetch_image_bytes(match["url"]))).convert("RGB")
+            with Image.open(BytesIO(_fetch_image_bytes(match["url"]))) as source_image:
+                if source_image.format not in ("JPEG", "PNG", "WEBP"):
+                    raise ValueError("صيغة صورة دليل المهمة غير مدعومة")
+                if (source_image.width <= 0 or source_image.height <= 0
+                        or source_image.width * source_image.height > MAX_DAILY_QUEST_IMAGE_PIXELS):
+                    raise ValueError("أبعاد صورة دليل المهمة تتجاوز الحد الآمن")
+                source_image.load()
+                image = source_image.convert("RGB")
             loaded.append((match["quest_index"], image))
         except Exception as exc:
             print("تعذّر تحميل صورة المهمة رقم", match["quest_index"] + 1, exc, file=sys.stderr)
@@ -1666,7 +1691,10 @@ def main():
         photo_kind = None
         collage_path = None
         try:
-            collage_path = build_daily_quest_collage(q)
+            if can_publish_companion_photo(today_key):
+                collage_path = build_daily_quest_collage(q)
+            else:
+                print("تُركت صورة المهام لتجنّب تجاوز حد الرسائل اليومي.", file=sys.stderr)
             if collage_path:
                 collage_caption = (
                     "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\n"
@@ -1695,7 +1723,7 @@ def main():
         # keep the existing optional shard guide photo. Both count as one real message.
         if photo_message_id is None:
             photo_url = s.get("variation_image_url") or s.get("image_url")
-            if photo_url and daily_message_count(today_key) < MAX_DAILY_POSTS - 1:
+            if photo_url and can_publish_companion_photo(today_key):
                 if s.get("variation_image_url"):
                     photo_caption = "🗺️ خريطة توضيحية معتمدة على اختلاف اليوم من Sky Shards؛ ليست بديلاً عن علامة الشظية داخل اللعبة."
                 else:
