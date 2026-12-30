@@ -1,0 +1,62 @@
+import unittest
+from datetime import date, datetime
+
+import shard_prediction as prediction
+
+
+class ShardPredictionTests(unittest.TestCase):
+    def test_schedule_uses_los_angeles_calendar_date(self):
+        result = prediction.calculate_shard(date(2026, 12, 30))
+        self.assertEqual(result["map_id"], "vault.starlight")
+        self.assertEqual(result["kind_jp"], "黒")
+        self.assertFalse(result["none"])
+        self.assertEqual(len(result["times_jp"]), 3)
+
+    def test_daily_override_changes_color_realm_group_and_map(self):
+        result = prediction.calculate_shard(
+            date(2026, 12, 30),
+            {"isRed": True, "realm": 0, "group": 2, "map": "prairie.cave"},
+        )
+        self.assertEqual(result["map_id"], "prairie.cave")
+        self.assertEqual(result["kind_jp"], "赤")
+        self.assertEqual(result["realm_ar"], "مرج ضوء النهار")
+        self.assertEqual(result["reward_ac"], 2.0)
+        self.assertEqual(len(result["times_jp"]), 4)
+
+    def test_override_can_disable_shard_for_the_day(self):
+        result = prediction.calculate_shard(
+            date(2026, 12, 30), {"hasShard": False}
+        )
+        self.assertTrue(result["none"])
+        self.assertEqual(result["times_jp"], [])
+
+    def test_remote_config_reads_override_for_la_date(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=prediction.LA)
+        config = {
+            "id": "fixture-1",
+            "dailiesMap": {
+                "2026-12-30": {
+                    "override": {"isRed": True, "realm": 0, "group": 2, "map": "prairie.cave"}
+                }
+            },
+        }
+        result = prediction.get_daily_shard(now=now, config=config)
+        self.assertEqual(result["map_id"], "prairie.cave")
+        self.assertEqual(result["remote_config_id"], "fixture-1")
+
+    def test_invalid_remote_override_fails_closed(self):
+        with self.assertRaises(ValueError):
+            prediction.get_daily_shard(
+                now=datetime(2026, 12, 30, 12, 0, tzinfo=prediction.LA),
+                config={"dailiesMap": {"2026-12-30": {"override": {"realm": 8}}}},
+            )
+
+    def test_unknown_map_override_is_rejected(self):
+        with self.assertRaises(ValueError):
+            prediction.calculate_shard(
+                date(2026, 12, 30), {"map": "made.up.map"}
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
