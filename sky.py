@@ -438,6 +438,16 @@ def load_state(path: Path) -> dict:
     return data
 
 
+def state_string_list(state: dict, key: str, path: Path) -> list[str]:
+    """Validate persisted string-list fields before using them for deduplication."""
+    value = state.get(key, [])
+    if (not isinstance(value, list)
+            or any(not isinstance(item, str) or not item for item in value)
+            or len(value) != len(set(value))):
+        raise RuntimeError(f"حقل {key} في ملف الحالة غير صالح: {path}")
+    return value
+
+
 def save_state(path: Path, data: dict) -> None:
     """Write state atomically so an interrupted run cannot leave truncated JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -467,11 +477,8 @@ def daily_posts(day: str) -> list[str]:
     state = load_state(DAILY_STATE)
     if state.get("day") != day:
         return []
-    published = state.get("published", [])
-    if (not isinstance(published, list)
-            or any(not isinstance(slot, str) for slot in published)
-            or len(published) > MAX_DAILY_POSTS
-            or len(set(published)) != len(published)):
+    published = state_string_list(state, "published", DAILY_STATE)
+    if len(published) > MAX_DAILY_POSTS:
         raise RuntimeError("سجل المنشورات اليومية غير صالح؛ أوقف النشر لمنع التكرار.")
     return published
 
@@ -680,6 +687,11 @@ def official_news_entries() -> list[dict]:
 def get_news(limit: int = 3) -> list[dict]:
     """أخبار جديدة من المصادر الرسمية أولاً ثم 9-bit؛ أول تشغيل يسجل الموجود بلا نشر."""
     state = load_state(NEWS_STATE)
+    known_before_fetch = state_string_list(state, "seen", NEWS_STATE)
+    saved_items = state.get("items", [])
+    if (not isinstance(saved_items, list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("url"), str) for item in saved_items)):
+        raise RuntimeError("قائمة الأخبار المحفوظة غير صالحة؛ أوقف النشر.")
     try:
         entries = sitemap_entries()
     except Exception as exc:
@@ -705,7 +717,7 @@ def get_news(limit: int = 3) -> list[dict]:
         save_state(NEWS_STATE, state)
         print(f"الأخبار الرسمية: تم تسجيل {len(official)} إعلان حالي كخط بداية بلا نشر", file=sys.stderr)
 
-    known = set(state.get("seen", []))
+    known = set(known_before_fetch)
     skip_urls = {x.rstrip("/") for x in NEWS_SKIP_URLS}
     cutoff = datetime.now(timezone.utc) - timedelta(days=NEWS_WINDOW)
     out: list[dict] = []
@@ -767,7 +779,7 @@ def get_news(limit: int = 3) -> list[dict]:
         out.append(item)
 
     if skipped:
-        state["seen"] = list(dict.fromkeys(state.get("seen", []) + skipped))
+        state["seen"] = list(dict.fromkeys(known_before_fetch + skipped))
         save_state(NEWS_STATE, state)
     out.sort(key=news_sort_key, reverse=True)
     return out[:max(0, limit)]
@@ -817,8 +829,12 @@ def build_news_post(n: dict) -> str:
 def note_news(items: list[dict]) -> None:
     """يسجّل الأخبار المنشورة للموقع (آخر ٣٠)."""
     state = load_state(NEWS_STATE)
-    state["seen"] = list(dict.fromkeys(state.get("seen", []) + [i["url"] for i in items]))
+    seen = state_string_list(state, "seen", NEWS_STATE)
+    state["seen"] = list(dict.fromkeys(seen + [i["url"] for i in items]))
     have = state.get("items", [])
+    if (not isinstance(have, list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("url"), str) for item in have)):
+        raise RuntimeError("قائمة الأخبار المحفوظة غير صالحة؛ أوقف النشر.")
     have = [x for x in have if x.get("url") not in {i["url"] for i in items}]
     have = [{"url": i["url"], "title": i["title"], "desc": i.get("desc", ""), "ts": i.get("ts", "")}
             for i in items] + have
@@ -1145,7 +1161,7 @@ def main():
     if evs:
         keys = [f"{e['link']}|{e['start']:%Y-%m-%d}" for e in evs]
         state = load_state(EV_STATE)
-        posted = state.get("posted", [])
+        posted = state_string_list(state, "posted", EV_STATE)
         fresh = [k for k in keys if k not in posted]
         if fresh and can_publish_daily(today_key, "events"):
             if u16(ev_post) > 4096:
