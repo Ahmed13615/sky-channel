@@ -124,7 +124,7 @@ SKY_TERMS = {
     "音色の案内人": "مرشد الألحان",
     "星月夜の砂漠": "صحراء ليلة مرصعة بالنجوم",
     # Exact daily tasks: translate locally so a Google HTTP 429 cannot blank these tasks.
-    "光のかけらを30個集める": "اجمع 30 قطعة من الضوء",
+    "光のかけらを30個集める": "اجمع 30 قطعة من الشمع",
     "楽園の島々で巨大なマンタに乗る": "اركب مانتا عملاقة في جزر الملاذ",
     "楽園の島々に現れた汚染された間欠泉に向かう": "توجه إلى النافورة الحارة الملوثة التي ظهرت في جزر الملاذ",
     # Frequently repeated daily quests and guide names verified against Japanese Sky quest lists.
