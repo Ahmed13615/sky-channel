@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from translation import translate_jp_to_ar, translate_to_ar
+from shard_prediction import get_daily_shard
 
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
@@ -372,43 +373,28 @@ def enrich_shard_route(shard: dict) -> dict:
 
 
 def get_shards(wait: int = 0) -> dict:
-    """الشظايا: الرابط المباشر، ثم اكتشافه، ثم نسخة اليوم. فشل الكل = unknown مو «لا يوجد»."""
+    """Use Sky Shards' daily prediction + community overrides; fail closed on errors."""
     deadline = time.time() + wait
     while True:
-        urls = [SHARD_URL] + [u for u in hub_links("今日の闇の破片") if u != SHARD_URL]
-        seen = False
-        for url in urls:
-            try:
-                s = parse_shards(fetch(url))
-            except Exception as e:
-                print(f"تعذّر {url}: {e}", file=sys.stderr)
-                continue
-            seen = True
-            if same_day_jst(s.get("range_jp")) or s["times_jp"]:
-                s = enrich_shard_library(s)
-                s = enrich_shard_route(s)
-                s = enrich_shard_image(s)
-                save_cache("shards", s)
-                return s
-            if s["none"] and s.get("found") and not s.get("range_jp"):
-                # المصدر نفسه يقول اليوم «لا يوجد شظايا» — نصدّقه
-                save_cache("shards", s)
-                return s
-            print(f"صفحة {url} ما فيها بيانات شظايا", file=sys.stderr)
-        cached = load_cache("shards")
-        if cached:
-            print("استُخدمت نسخة اليوم المحفوظة (الشظايا)", file=sys.stderr)
-            cached = enrich_shard_library(cached)
-            if not cached.get("route_jp"):
-                cached = enrich_shard_route(cached)
-            if not cached.get("image_url"):
-                cached = enrich_shard_image(cached)
-            save_cache("shards", cached)
-            return cached
-        if seen or time.time() >= deadline:
-            return {"none": False, "unknown": True, "place_jp": None, "kind_jp": None,
-                    "reward_jp": None, "times_jp": [], "range_jp": ""}
-        time.sleep(60)
+        try:
+            shard = get_daily_shard()
+            if shard.get("warning"):
+                raise RuntimeError(f"Sky Shards تحذير: {shard.get('warning')}")
+            if shard.get("none"):
+                return shard
+            shard = enrich_shard_library(shard)
+            shard = enrich_shard_route(shard)
+            shard = enrich_shard_image(shard)
+            return shard
+        except Exception as exc:
+            print(f"تعذّر التحقق من بيانات Sky Shards اليومية: {exc}", file=sys.stderr)
+            if time.time() >= deadline:
+                return {
+                    "none": False, "unknown": True, "place_jp": None,
+                    "kind_jp": None, "reward_jp": None, "times_jp": [],
+                    "range_jp": "", "source": "Sky Shards community prediction",
+                }
+            time.sleep(60)
 
 
 # ---------- translate ----------
@@ -1103,6 +1089,8 @@ QNUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
 def shard_reward_text(shard: dict) -> str:
     """Return a grounded reward estimate; never invent a precise value for unknown areas."""
     kind = shard.get("kind_jp") or ""
+    if "赤" in kind and shard.get("reward_ac") is not None:
+        return f"{shard['reward_ac']:g} شمعة صعود"
     place = (shard.get("place_jp") or "").split(">")[-1]
     place = re.sub(r"\s+", "", place)
     if "黒" in kind:
@@ -1158,11 +1146,11 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     # "草原 > 神殿前 または 神殿下": عالم الشظية قد يختلف عن عالم المهام
     raw = (s["place_jp"] or "").strip()
     s_realm_jp, _, spot_jp = raw.partition(">")
-    s_realm = realm_ar(s_realm_jp.strip()) if spot_jp else realm
+    s_realm = s.get("realm_ar") or (realm_ar(s_realm_jp.strip()) if spot_jp else realm)
     def _place(x: str) -> str:
         return tr(x) or realm_ar(x)
 
-    place = (" أو ".join(_place(x.strip()) for x in spot_jp.split("または"))
+    place = s.get("place_ar") or (" أو ".join(_place(x.strip()) for x in spot_jp.split("または"))
              if spot_jp else (tr(raw) or "غير محدد في المصدر"))
     kind = s["kind_jp"] or ""
     if "赤" in kind:
@@ -1183,7 +1171,8 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
               f"🌍 العالم: {s_realm}",
               f"🗺️ الخريطة: {place}",
               f"🎨 لون الشظية: {color}",
-              f"🎁 المكافأة: {reward}", "",
+              f"🎁 المكافأة: {reward}",
+              "📌 الموقع والأوقات وفق جدول مجتمعي قابل للتغيير، وليست بيانات رسمية.", "",
               "⏰ أوقات السقوط – بتوقيت مكة المكرمة"]
     for i, t in enumerate(tm):
         parts.append(f"{QNUM[i]} {t}")
