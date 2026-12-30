@@ -28,6 +28,7 @@ from shard_prediction import get_daily_shard
 BASE = Path(__file__).resolve().parent
 QUEST_URL = "https://9-bit.jp/skygold/6593"
 SHARD_URL = "https://9-bit.jp/skygold/23767/"
+DAILY_QUEST_GUIDE_URL = "https://cotlpocketlab.com/en/daily"
 EVENTS_URL = "https://9-bit.jp/skygold/017"
 HUB_URL = "https://www.9-bit.jp/skygold/"
 CACHE = BASE / "cache"
@@ -1168,6 +1169,11 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "غير محدد في المصدر")
         parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}", f"📍 الموقع: {loc}"]
         parts.append("")
+
+    # Link to the community's daily guide instead of guessing image-to-quest matches.
+    # This adds no Telegram message and preserves the existing daily message budget.
+    parts += ["📷 الدليل المصوّر لمهام اليوم (الصور المتاحة):",
+              DAILY_QUEST_GUIDE_URL, ""]
 
     parts.append(LINE)
     if s.get("unknown"):
