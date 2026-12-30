@@ -1,4 +1,5 @@
 import ast
+import re
 import unittest
 from pathlib import Path
 import urllib.error
@@ -30,7 +31,7 @@ class TranslationGlossaryTests(unittest.TestCase):
 
     def test_term_matcher_checks_longer_terms_first(self):
         expected = "|".join(
-            __import__("re").escape(term)
+            re.escape(term)
             for term in sorted(translation.SKY_TERMS, key=len, reverse=True)
         )
         self.assertEqual(translation._TERM_RE.pattern, expected)
@@ -120,7 +121,7 @@ class TranslationGlossaryTests(unittest.TestCase):
             "20本のキャンドルに火を灯す": "أشعل 20 شمعة",
             "夢見の町の温泉を訪れる": "زر الينبوع الساخن في قرية الأحلام",
             "草原の洞窟にあるくつろげる横穴を訪れる": "زر المغارة الهادئة داخل كهوف مرج ضوء النهار",
-            "楽園の島々に現れた汚染された間欠泉に向かう": "توجّه إلى النافورة الحارة الملوثة في جزر الملاذ",
+            "楽園の島々に現れた汚染された間欠泉に向かう": "توجه إلى النافورة الحارة الملوثة التي ظهرت في جزر الملاذ",
             "雨林の高台広場にある想いを編む先祖の食卓を訪れる": "زر مائدة الأسلاف في ساحة المرتفعات بالغابة المخفية",
             "捨てられた地の墓所にある焚火を訪れる": "زر موقد النار في مقبرة الأرض المقفرة",
             "懇願する幼子": "الطفل المتوسّل",
