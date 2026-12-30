@@ -51,6 +51,11 @@ class ShardPredictionTests(unittest.TestCase):
                 config={"dailiesMap": {"2026-12-30": {"override": {"realm": 8}}}},
             )
 
+    def test_fall_dst_transition_uses_absolute_hour_offsets(self):
+        result = prediction.calculate_shard(date(2026, 11, 1))
+        # On the LA fall-back Sunday, the first eruption window lands at 01:48 PST.
+        self.assertEqual(result["times_jp"][0], "18:48～21:40")
+
     def test_unknown_map_override_is_rejected(self):
         with self.assertRaises(ValueError):
             prediction.calculate_shard(
