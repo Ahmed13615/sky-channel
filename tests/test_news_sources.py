@@ -53,6 +53,22 @@ class OfficialSkyBlogParserTests(unittest.TestCase):
         self.assertEqual(sky._blog_meta(page, "og:title"), "Dev Texts: A Letter")
         self.assertEqual(sky._blog_meta(page, "description"), "A development update & notes.")
 
+    def test_news_sort_key_prefers_newer_item_over_priority(self):
+        older_urgent = {
+            "ts": "2026-12-01T00:00:00+00:00",
+            "title_source": "Update patch notes",
+            "url": "https://example.com/older",
+        }
+        newer_general = {
+            "ts": "2026-12-20T00:00:00+00:00",
+            "title_source": "Community news",
+            "url": "https://example.com/newer",
+        }
+        self.assertGreater(
+            sky.news_sort_key(newer_general),
+            sky.news_sort_key(older_urgent),
+        )
+
     def test_blog_timestamp_rejects_missing_or_invalid_dates(self):
         self.assertEqual(sky.parse_official_blog_timestamp("<html></html>"), "")
         self.assertEqual(
