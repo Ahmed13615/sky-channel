@@ -876,7 +876,8 @@ def get_news(limit: int = 3) -> list[dict]:
         out.append(item)
 
     if skipped:
-        state["seen"] = list(dict.fromkeys(known_before_fetch + skipped))
+        current_seen = state_string_list(state, "seen", NEWS_STATE)
+        state["seen"] = list(dict.fromkeys(current_seen + skipped))
         save_state(NEWS_STATE, state)
     out.sort(key=news_sort_key, reverse=True)
     return out[:max(0, limit)]
