@@ -53,6 +53,25 @@ class TranslationGlossaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             translation._restore_terms("نص مترجم", {"ZXQSKYTERM0000QXZ": "روح"})
 
+    def test_duplicated_placeholder_is_rejected(self):
+        with self.assertRaises(ValueError):
+            translation._restore_terms(
+                "ZXQSKYTERM0000QXZ و ZXQSKYTERM0000QXZ",
+                {"ZXQSKYTERM0000QXZ": "روح"},
+            )
+
+    def test_source_placeholder_text_does_not_collide_with_protected_term(self):
+        source = "ZXQSKYTERM0000QXZ 精霊"
+        protected, replacements = translation._protect_terms(source)
+        self.assertEqual(len(replacements), 1)
+        token = next(iter(replacements))
+        self.assertNotIn(token, source)
+        self.assertIn("ZXQSKYTERM0000QXZ", protected)
+        self.assertEqual(
+            translation._restore_terms(protected, replacements),
+            "ZXQSKYTERM0000QXZ روح",
+        )
+
     def test_japanese_text_detector(self):
         self.assertFalse(translation.contains_japanese("أجنحة النور"))
         self.assertTrue(translation.contains_japanese("未翻訳の文章"))

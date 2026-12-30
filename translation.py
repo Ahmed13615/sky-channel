@@ -390,11 +390,14 @@ _TERM_RE = re.compile("|".join(re.escape(x) for x in sorted(SKY_TERMS, key=len, 
 
 
 def _protect_terms(text: str) -> tuple[str, dict[str, str]]:
-    """Replace known game terms with stable ASCII placeholders."""
+    """Replace known game terms with ASCII placeholders absent from the source."""
     replacements: dict[str, str] = {}
+    prefix = "ZXQSKYTERM"
+    while prefix in text:
+        prefix += "X"
 
     def replace(match: re.Match[str]) -> str:
-        token = f"ZXQSKYTERM{len(replacements):04d}QXZ"
+        token = f"{prefix}{len(replacements):04d}QXZ"
         replacements[token] = SKY_TERMS[match.group(0)]
         return token
 
@@ -403,9 +406,12 @@ def _protect_terms(text: str) -> tuple[str, dict[str, str]]:
 
 def _restore_terms(text: str, replacements: dict[str, str]) -> str:
     for token, arabic in replacements.items():
-        if token not in text:
-            raise ValueError(f"Translation service changed or removed protected term {token}")
-        text = text.replace(token, arabic)
+        count = text.count(token)
+        if count != 1:
+            raise ValueError(
+                f"Translation service changed, removed, or duplicated protected term {token}"
+            )
+        text = text.replace(token, arabic, 1)
     return text
 
 
