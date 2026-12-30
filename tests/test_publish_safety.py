@@ -37,6 +37,40 @@ class StatePersistenceTests(unittest.TestCase):
                 sky.daily_posts("2026-12-30")
 
 
+    def test_daily_state_rejects_duplicate_slots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            sky.DAILY_STATE = path
+            path.write_text(json.dumps({
+                "day": "2026-12-30", "published": ["tasks", "tasks"]
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "حقل published"):
+                sky.daily_posts("2026-12-30")
+
+    def test_mark_daily_published_rejects_invalid_message_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            sky.DAILY_STATE = path
+            path.write_text(json.dumps({
+                "day": "2026-12-30", "published": ["tasks"],
+                "message_ids": ["not", "a", "mapping"]
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "معرّفات الرسائل اليومية"):
+                sky.mark_daily_published("2026-12-30", "events", 42)
+
+    def test_mark_daily_published_never_exceeds_daily_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "daily.json"
+            sky.DAILY_STATE = path
+            path.write_text(json.dumps({
+                "day": "2026-12-30",
+                "published": ["tasks", "events", "news"],
+                "message_ids": {}
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "تم بلوغ الحد اليومي"):
+                sky.mark_daily_published("2026-12-30", "extra", 43)
+
+
 class TelegramDeliveryTests(unittest.TestCase):
     @patch("sky.urllib.request.urlopen")
     def test_send_message_uses_plain_text_without_markdown(self, urlopen):
