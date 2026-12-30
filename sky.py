@@ -928,9 +928,17 @@ def news_priority(item: dict) -> int:
     return 1
 
 
-def news_sort_key(item: dict) -> tuple[str, int, str]:
-    """الأحدث أولاً؛ الأولوية التحريرية تكسر التعادل عند تطابق التاريخ."""
-    return (item.get("ts", ""), news_priority(item), item.get("url", ""))
+def news_sort_key(item: dict) -> tuple[float, int, str]:
+    """الأحدث أولاً بعد توحيد التوقيت إلى UTC؛ الأولوية تكسر التعادل."""
+    raw_ts = item.get("ts", "")
+    try:
+        parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        timestamp = parsed.astimezone(timezone.utc).timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        timestamp = 0.0
+    return (timestamp, news_priority(item), item.get("url", ""))
 
 
 def build_news_post(n: dict) -> str:
