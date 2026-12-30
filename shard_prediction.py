@@ -75,6 +75,21 @@ SHARD_GROUPS = (
 )
 REWARD_BY_MAP = {"forest.end": 2.5, "valley.dreams": 2.5, "forest.tree": 3.5, "vault.jelly": 3.5}
 
+# Sky Shards publishes annotated map variants under this public asset host.
+SHARD_INFOGRAPHIC_BASE = "https://sky-shardfig.plutoy.top"
+
+def variation_map_url(map_id: str, variation: int | None) -> str | None:
+    """Return the matching annotated map only when this map has that variant."""
+    if map_id not in MAPS or variation is None:
+        return None
+    variant_count = MAPS[map_id][1]
+    if variant_count <= 1 or type(variation) is not int or not 0 <= variation < variant_count:
+        return None
+    return (
+        f"{SHARD_INFOGRAPHIC_BASE}/infographics/"
+        f"map_varient_clement/{map_id}.{variation}.webp"
+    )
+
 
 def fetch_remote_config(timeout: int = 15) -> dict:
     request = urllib.request.Request(
@@ -191,4 +206,5 @@ def get_daily_shard(now: datetime | None = None, config: dict | None = None) -> 
         if variation is not None and (type(variation) is not int or not 0 <= variation <= 3):
             raise ValueError("invalid daily variation")
         result["variation"] = variation
+    result["variation_image_url"] = variation_map_url(result["map_id"], result["variation"])
     return result
