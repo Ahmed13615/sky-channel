@@ -1,4 +1,6 @@
+import ast
 import unittest
+from pathlib import Path
 import urllib.error
 from email.message import Message
 from unittest.mock import patch
@@ -7,6 +9,31 @@ import translation
 
 
 class TranslationGlossaryTests(unittest.TestCase):
+    def test_glossary_source_has_no_duplicate_keys(self):
+        source = Path(translation.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        glossary = next(
+            node for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "SKY_TERMS"
+                    for target in node.targets)
+        )
+        keys = [ast.literal_eval(key) for key in glossary.value.keys]
+        self.assertEqual(len(keys), len(set(keys)), "SKY_TERMS contains duplicate keys")
+
+    def test_glossary_entries_are_nonempty(self):
+        self.assertTrue(translation.SKY_TERMS)
+        for source, arabic in translation.SKY_TERMS.items():
+            with self.subTest(source=source):
+                self.assertTrue(source.strip())
+                self.assertTrue(arabic.strip())
+
+    def test_term_matcher_checks_longer_terms_first(self):
+        expected = "|".join(
+            __import__("re").escape(term)
+            for term in sorted(translation.SKY_TERMS, key=len, reverse=True)
+        )
+        self.assertEqual(translation._TERM_RE.pattern, expected)
     def test_longest_game_term_is_protected_first(self):
         protected, replacements = translation._protect_terms("星のキャンドル")
         self.assertEqual(len(replacements), 1)
