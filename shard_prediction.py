@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 REMOTE_CONFIG_URL = "https://sky-shardfig.plutoy.top/minified.json"
@@ -129,20 +129,20 @@ def calculate_shard(day: date, override: dict | None = None) -> dict:
     if map_id not in MAPS:
         raise ValueError("calculated map is not recognized")
 
-    start_from = today
+    start_from_utc = today.astimezone(timezone.utc)
     day_end = datetime.combine(day, time(23, 59, 59), tzinfo=LA)
     if weekday == 7 and today.dst() != day_end.dst():
-        start_from += timedelta(hours=-1 if day_end.dst() else 1)
+        start_from_utc += timedelta(hours=-1 if day_end.dst() else 1)
 
     occurrences = []
     for hours, minutes in group["starts"]:
-        start = start_from + timedelta(hours=hours, minutes=minutes)
-        end = start + timedelta(hours=group["end_hours"])
-        land = start + timedelta(minutes=8, seconds=40)
+        start_utc = start_from_utc + timedelta(hours=hours, minutes=minutes)
+        end_utc = start_utc + timedelta(hours=group["end_hours"])
+        land_utc = start_utc + timedelta(minutes=8, seconds=40)
         occurrences.append({
-            "start": start.astimezone(JST),
-            "land": land.astimezone(JST),
-            "end": end.astimezone(JST),
+            "start": start_utc.astimezone(JST),
+            "land": land_utc.astimezone(JST),
+            "end": end_utc.astimezone(JST),
         })
 
     map_name_ar, _ = MAPS[map_id]
