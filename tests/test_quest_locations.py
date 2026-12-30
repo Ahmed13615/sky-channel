@@ -112,7 +112,7 @@ class DailyQuestLocationTests(unittest.TestCase):
         with patch("sky.translate_quest", return_value=translated):
             post, _ = sky.build_post(q, shard)
 
-        self.assertIn("الدليل المصوّر لمهام اليوم", post)
+        self.assertIn("صور المهام الموثوقة", post)
         self.assertIn(sky.DAILY_QUEST_GUIDE_URL, post)
 
     def test_post_keeps_publishing_when_quest_translation_is_unavailable(self):
