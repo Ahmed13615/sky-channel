@@ -193,6 +193,11 @@ def get_daily_shard(now: datetime | None = None, config: dict | None = None) -> 
     config = config if config is not None else fetch_remote_config()
     if not isinstance(config, dict) or not isinstance(config.get("dailiesMap"), dict):
         raise ValueError("invalid remote config schema")
+    warning = config.get("warning")
+    if warning:
+        warning_link = config.get("warningLink")
+        suffix = f" ({warning_link})" if isinstance(warning_link, str) and warning_link.startswith("https://") else ""
+        raise RuntimeError(f"Sky Shards upstream warning: {warning}{suffix}")
     local_day = (now or datetime.now(LA)).astimezone(LA).date()
     daily = config["dailiesMap"].get(local_day.isoformat())
     override = _validated_override(daily)
