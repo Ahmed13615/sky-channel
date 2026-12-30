@@ -24,8 +24,6 @@ class TelegramDeliveryTests(unittest.TestCase):
     @patch("sky.urllib.request.urlopen")
     def test_send_message_uses_plain_text_without_markdown(self, urlopen):
         response = BytesIO(b'{"ok":true,"result":{"message_id":12}}')
-        response.__enter__ = lambda self: self
-        response.__exit__ = lambda *args: False
         urlopen.return_value = response
 
         result = sky.tg_send("نص فيه _رموز_ و [أقواس]", "token", "@channel")
