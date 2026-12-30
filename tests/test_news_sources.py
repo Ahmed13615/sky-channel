@@ -69,6 +69,23 @@ class OfficialSkyBlogParserTests(unittest.TestCase):
             sky.news_sort_key(older_urgent),
         )
 
+
+    def test_news_sort_key_normalizes_timezone_offsets(self):
+        same_moment_a = {
+            "ts": "2026-12-20T10:00:00+02:00",
+            "title_source": "Community news",
+            "url": "https://example.com/a",
+        }
+        same_moment_b = {
+            "ts": "2026-12-20T08:00:00+00:00",
+            "title_source": "Community news",
+            "url": "https://example.com/b",
+        }
+        self.assertEqual(
+            sky.news_sort_key(same_moment_a)[:2],
+            sky.news_sort_key(same_moment_b)[:2],
+        )
+
     def test_blog_timestamp_rejects_missing_or_invalid_dates(self):
         self.assertEqual(sky.parse_official_blog_timestamp("<html></html>"), "")
         self.assertEqual(
