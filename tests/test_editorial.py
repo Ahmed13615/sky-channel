@@ -8,8 +8,8 @@ class EditorialSelectionTests(unittest.TestCase):
         update = {"title_jp": "アップデート情報", "desc_jp": "", "ts": "2026-12-20", "url": "https://9-bit.jp/a"}
         general = {"title_jp": "Skyの遊び方", "desc_jp": "", "ts": "2026-12-28", "url": "https://9-bit.jp/b"}
         self.assertGreater(sky.news_priority(update), sky.news_priority(general))
-        # The newer article wins overall; editorial priority only breaks date ties.
-        self.assertGreater(sky.news_sort_key(general), sky.news_sort_key(update))
+        # Editorial importance wins; publication time breaks equal-priority ties.
+        self.assertLess(sky.news_sort_key(general), sky.news_sort_key(update))
 
     def test_newer_article_wins_when_priority_matches(self):
         older = {"title_jp": "Skyの遊び方", "desc_jp": "", "ts": "2026-12-20", "url": "https://9-bit.jp/a"}
