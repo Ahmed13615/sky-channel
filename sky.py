@@ -1182,7 +1182,6 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         parts.append("")
 
     # The matching daily guide images are attached as one companion collage when available.
-    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:",
     parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:", ""]
 
     parts.append(LINE)
