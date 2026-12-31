@@ -1090,26 +1090,37 @@ NEWS_PRIORITY_TERMS = (
     (("コラボ", "新エリア", "新アイテム", "新機能"), 4),
     (("季節", "イベント", "再訪", "精霊", "日々"), 3),
 )
+OFFICIAL_NEWS_SOURCES = {
+    "إعلانات مطوري Sky على Steam",
+    "مركز دعم thatgamecompany الرسمي",
+    "مدونة Sky الرسمية",
+}
 
 
 def news_priority(item: dict) -> int:
-    """درجة تحريرية ثابتة؛ لا تعتمد على العشوائية أو ترتيب وصول الصفحات."""
+    """درجة تحريرية؛ تمنح التحديثات المهمة من المصادر الرسمية أولوية إضافية."""
     text = (f"{item.get('title_jp', '')} {item.get('desc_jp', '')} "
-            f"{item.get('title_source', '')} {item.get('desc_source', '')}").lower()
+            f"{item.get('title_source', '')} {item.get('desc_source', '')}").casefold()
     if any(term in text for term in ("update", "patch notes", "hotfix", "maintenance", "bug fix")):
-        return 6
-    if any(term in text for term in ("collaboration", "new area", "new feature", "new item")):
-        return 5
-    if any(term in text for term in ("season", "event", "traveling spirit", "days of")):
-        return 4
-    for terms, score in NEWS_PRIORITY_TERMS:
-        if any(term in text for term in terms):
-            return score
-    return 1
+        base = 6
+    elif any(term in text for term in ("collaboration", "new area", "new feature", "new item")):
+        base = 5
+    elif any(term in text for term in ("season", "event", "traveling spirit", "days of")):
+        base = 4
+    else:
+        base = next(
+            (score for terms, score in NEWS_PRIORITY_TERMS if any(term in text for term in terms)),
+            1,
+        )
+
+    # لا نرفع الأخبار العامة لمجرد أنها رسمية؛ التعزيز للتحديثات/المحتوى المهم فقط.
+    if base >= 4 and item.get("source") in OFFICIAL_NEWS_SOURCES:
+        return base + 2
+    return base
 
 
-def news_sort_key(item: dict) -> tuple[float, int, str]:
-    """الأحدث أولاً بعد توحيد التوقيت إلى UTC؛ الأولوية تكسر التعادل."""
+def news_sort_key(item: dict) -> tuple[int, float, str]:
+    """الأولوية التحريرية أولاً، ثم الأحدث عند تساوي الأهمية."""
     raw_ts = item.get("ts", "")
     try:
         parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
@@ -1118,7 +1129,7 @@ def news_sort_key(item: dict) -> tuple[float, int, str]:
         timestamp = parsed.astimezone(timezone.utc).timestamp()
     except (AttributeError, TypeError, ValueError, OverflowError):
         timestamp = 0.0
-    return (timestamp, news_priority(item), item.get("url", ""))
+    return (news_priority(item), timestamp, item.get("url", ""))
 
 
 def build_news_post(n: dict) -> str:
