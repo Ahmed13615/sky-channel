@@ -75,6 +75,19 @@ def parse_news_timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def normalize_sitemap_timestamp(value: object) -> str | None:
+    """Normalize sitemap lastmod values; date-only values are UTC calendar dates."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
 def normalize_news_title(value: object) -> str:
     """Normalize Unicode, case, punctuation and spacing for title comparison."""
     if not isinstance(value, str):

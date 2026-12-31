@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from news_quality import canonical_news_url, filter_news_items, parse_news_timestamp
+from news_quality import (canonical_news_url, filter_news_items, parse_news_timestamp,
+                          normalize_sitemap_timestamp)
 
 
 class NewsQualityTests(unittest.TestCase):
@@ -38,6 +39,18 @@ class NewsQualityTests(unittest.TestCase):
             parse_news_timestamp("2026-12-31T15:00:00+03:00"),
             self.now,
         )
+
+    def test_normalizes_sitemap_date_only_and_timezone_values(self):
+        self.assertEqual(
+            normalize_sitemap_timestamp("2026-12-31"),
+            "2026-12-31T00:00:00+00:00",
+        )
+        self.assertEqual(
+            normalize_sitemap_timestamp("2026-12-31T15:00:00+03:00"),
+            "2026-12-31T12:00:00+00:00",
+        )
+        self.assertIsNone(normalize_sitemap_timestamp("not-a-date"))
+        self.assertIsNone(normalize_sitemap_timestamp(""))
 
     def test_filters_old_future_malformed_and_missing_articles(self):
         items = [
