@@ -377,7 +377,7 @@ class TranslationQualityGuardTests(unittest.TestCase):
         ))
 
     def test_rejects_control_characters(self):
-        self.assertFalse(translation.validate_arabic_translation("Hello", "نص\\x00عربي"))
+        self.assertFalse(translation.validate_arabic_translation("Hello", "نص\x00عربي"))
 
     def test_english_announcement_cache_uses_quality_guard(self):
         translation._translate_auto_cached.cache_clear()
