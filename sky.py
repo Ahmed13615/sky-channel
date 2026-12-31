@@ -37,7 +37,6 @@ MAX_DAILY_QUEST_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_DAILY_QUEST_IMAGE_PIXELS = 20_000_000
 EVENTS_URL = "https://9-bit.jp/skygold/017"
 HUB_URL = "https://www.9-bit.jp/skygold/"
-CACHE = BASE / "cache"
 
 JST = timezone(timedelta(hours=9))
 MECCA = timezone(timedelta(hours=3))
@@ -228,29 +227,8 @@ def hub_links(keyword: str) -> list[str]:
     return out
 
 
-def save_cache(kind: str, data: dict):
-    try:
-        CACHE.mkdir(exist_ok=True)
-        day = datetime.now(JST).strftime("%Y%m%d")
-        (CACHE / f"{kind}_{day}.json").write_text(
-            json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    except Exception as e:
-        print("تعذّر حفظ النسخة:", e, file=sys.stderr)
-
-
-def load_cache(kind: str) -> dict | None:
-    """نسخة نفس اليوم فقط — بيانات أمس ما تنشر أبدًا."""
-    p = CACHE / f"{kind}_{datetime.now(JST).strftime('%Y%m%d')}.json"
-    if p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-    return None
-
-
 def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
-    """المهام: الرابط المباشر، ثم اكتشاف الرابط من صفحة القسم، ثم نسخة اليوم المحفوظة."""
+    """جلب المهام من المصدر الحي فقط؛ لا تُستخدم نسخ محفوظة عند تعذّر المصدر."""
     deadline = time.time() + wait
     while True:
         urls = [QUEST_URL] + [u for u in hub_links("今日のデイリークエスト") if u != QUEST_URL]
@@ -262,21 +240,8 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
                 continue
             if force or (len(q["quests"]) == 4 and same_day_jst(q.get("start"))):
                 q = enrich_quest_locations(q)
-                save_cache("quests", q)
                 return q, url
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
-        cached = load_cache("quests")
-        if cached:
-            # A same-calendar-day cache can still belong to the previous game
-            # reset. Validate its quest date before ever using it for publishing.
-            cached_quests = cached.get("quests")
-            if (isinstance(cached_quests, list) and len(cached_quests) == 4
-                    and same_day_jst(cached.get("start"))):
-                print("استُخدمت نسخة اليوم المحفوظة (المهام)", file=sys.stderr)
-                cached = enrich_quest_locations(cached)
-                save_cache("quests", cached)
-                return cached, "cache"
-            print("النسخة المحفوظة للمهام قديمة أو غير مكتملة؛ لن تُستخدم", file=sys.stderr)
         if time.time() >= deadline:
             return None, ""
         time.sleep(60)
@@ -1182,8 +1147,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
         parts.append("")
 
     # The matching daily guide images are attached as one companion collage when available.
-    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:",
-              DAILY_QUEST_GUIDE_URL, ""]
+    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:", ""]
 
     parts.append(LINE)
     if s.get("unknown"):
@@ -1582,13 +1546,19 @@ def manual_slot_hour(slot: str | None) -> int | None:
     return {"tasks": 12, "events": 17, "news": 21}.get(slot) if slot else None
 
 
+def should_process_tasks(
+    publish_hour: int, already: bool, pre_reset: bool, daily_allowed: bool
+) -> bool:
+    """Only fetch task and shard sources when the task slot can actually publish."""
+    return (publish_hour == 12 and not already and not pre_reset and daily_allowed)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-events", action="store_true", help="بدون نشر الأحداث")
     ap.add_argument("--no-news", action="store_true", help="بدون نشر الأخبار والشروحات")
     ap.add_argument("--force", action="store_true", help="تجاوز منع تكرار اليوم فقط مع إبقاء فحص حداثة المصدر")
-    ap.add_argument("--date", default=None, help="YYYY-MM-DD للتجربة")
     ap.add_argument("--wait", type=int, default=0,
                     help="ثواني انتظار بيانات اليوم الطازجة (إعادة محاولة كل دقيقة)")
     ap.add_argument("--manual-slot", choices=("tasks", "events", "news"),
@@ -1601,28 +1571,6 @@ def main():
     # أضف اسم القناة في GitHub Secrets باسم TG_CHANNEL؛ الافتراضي قناة العربي سكاي
     channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
-    # --force يتجاوز منع التكرار فقط؛ لا يسمح أبداً بقبول بيانات يوم قديم.
-    q, _ = get_quests(wait=args.wait, force=False)
-    if not q:
-        print("⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي.", file=sys.stderr)
-        sys.exit(1)
-    if len(q["quests"]) != 4:
-        print(f"⚠️ عدد المهام غير مكتمل: {len(q['quests'])} من 4 — أوقف النشر لتجنب معلومات ناقصة.", file=sys.stderr)
-        sys.exit(1)
-
-    s = get_shards(wait=args.wait)
-    if s.get("unknown"):
-        print("⚠️ بيانات الشظايا غير مؤكدة؛ أوقف النشر بدلاً من نشر معلومة ناقصة أو قديمة.", file=sys.stderr)
-        sys.exit(1)
-
-    post, missing = build_post(q, s)
-    if missing:
-        print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستظهر عبارة «تعذّرت الترجمة» دون نص ياباني أو رابط.", file=sys.stderr)
-
-    print(post)
-    if missing:
-        print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
-
     # حد موحّد: ثلاثة منشورات كحد أقصى في يوم بغداد، حتى مع تشغيل كرونات الاحتياط.
     today_key = datetime.now(MECCA).strftime("%Y-%m-%d")
     already = (not args.force) and load_state(PUB_STATE).get("day") == today_key
@@ -1630,7 +1578,7 @@ def main():
         print("منشور المهام لليوم منشور مسبقاً — لن نعيده", file=sys.stderr)
 
     # قبل ريست اللعبة (11:00 بغداد = 17:00 اليابان)، لا ننشر بيانات اليوم القديم.
-    pre_reset = datetime.now(MECCA).hour < 11 and not args.force and not args.date
+    pre_reset = datetime.now(MECCA).hour < 11 and not args.force
     if pre_reset and not args.dry_run:
         print("قبل ريست اللعبة (11:00 بغداد) — ننتظر التشغيل التالي", file=sys.stderr)
 
@@ -1643,11 +1591,37 @@ def main():
         publish_hour = datetime.now(MECCA).hour
     elif not args.dry_run:
         print(f"تشغيل يدوي للمنشور: {args.manual_slot}", file=sys.stderr)
-    # المهام والشظايا مخصصة لموعد الظهر فقط، مع محاولات الإعادة في الساعة نفسها.
-    task_allowed = (publish_hour == 12 and not already and not pre_reset
-                    and can_publish_daily(today_key, "tasks"))
+
+    # لا نجلب المهام والشظايا إلا إذا كان منشور المهام مسموحاً في هذا التشغيل.
+    task_allowed = should_process_tasks(
+        publish_hour, already, pre_reset, can_publish_daily(today_key, "tasks")
+    )
+    q = s = post = None
+    missing = []
+    if task_allowed:
+        # --force يتجاوز منع التكرار فقط؛ لا يسمح أبداً بقبول بيانات يوم قديم.
+        q, _ = get_quests(wait=args.wait, force=False)
+        if not q:
+            print("⚠️ ما قدرت أجيب مهام اليوم من أي مصدر — ما نُشر شي.", file=sys.stderr)
+            sys.exit(1)
+        if len(q["quests"]) != 4:
+            print(f"⚠️ عدد المهام غير مكتمل: {len(q['quests'])} من 4 — أوقف النشر لتجنب معلومات ناقصة.", file=sys.stderr)
+            sys.exit(1)
+
+        s = get_shards(wait=args.wait)
+        if s.get("unknown"):
+            print("⚠️ بيانات الشظايا غير مؤكدة؛ أوقف النشر بدلاً من نشر معلومة ناقصة أو قديمة.", file=sys.stderr)
+            sys.exit(1)
+
+        post, missing = build_post(q, s)
+        if missing:
+            print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستظهر عبارة «تعذّرت الترجمة» دون نص ياباني أو رابط.", file=sys.stderr)
+        print(post)
+        if missing:
+            print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
+
     if not task_allowed and not args.dry_run:
-        print("تجاوز منشور المهام: سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
+        print("تجاوز منشور المهام: ليس موعده أو سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
 
     # قد تُرسل صورة توضيحية للشظية كرسالة مستقلة؛ تُحسب ضمن حد الرسائل اليومي.
 
@@ -1698,8 +1672,7 @@ def main():
             if collage_path:
                 collage_caption = (
                     "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\n"
-                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky.\n"
-                    + DAILY_QUEST_GUIDE_URL
+                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky."
                 )
                 collage_result = tg_send_photo_file(
                     collage_path, collage_caption, token, channel

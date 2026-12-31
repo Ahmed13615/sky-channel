@@ -3,10 +3,10 @@ name: sky-daily
 on:
   schedule:
     # المهام والشظايا 12:00، الأحداث 17:00، الأخبار 21:00 بتوقيت بغداد (UTC+3).
-    # محاولات كل 10 دقائق خلال نافذة النشر، مع تجنب الدقيقة 00 لتقليل تأخير GitHub.
-    - cron: "3,13,23,33,43,53 9 * * *"   # 12:03–12:53 بغداد
-    - cron: "3,13,23,33,43,53 14 * * *"  # 17:03–17:53 بغداد
-    - cron: "3,13,23,33,43,53 18 * * *"  # 21:03–21:53 بغداد
+    # محاولات كل 5 دقائق ضمن نافذة كل موعد.
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 9 * * *"   # 12:03–12:58 بغداد
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 14 * * *"  # 17:03–17:58 بغداد
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 18 * * *"  # 21:03–21:58 بغداد
   workflow_dispatch:
     inputs:
       manual_slot:
@@ -31,12 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install image collage dependency
+      - name: Install dependencies
         run: python3 -m pip install --disable-pip-version-check -r requirements.txt
 
       - name: Check Python syntax and tests
         run: |
-          python3 -m py_compile sky.py translation.py tests/*.py
+          python3 -m py_compile sky.py translation.py shard_prediction.py tests/*.py
           python3 -m unittest discover -s tests -v
 
       - name: Publish to Telegram

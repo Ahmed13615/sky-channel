@@ -111,6 +111,16 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertIsNone(sky.manual_slot_hour(None))
         self.assertIsNone(sky.manual_slot_hour(""))
 
+    def test_task_sources_are_only_needed_in_task_publication_slot(self):
+        self.assertTrue(sky.should_process_tasks(12, False, False, True))
+        self.assertFalse(sky.should_process_tasks(17, False, False, True))
+        self.assertFalse(sky.should_process_tasks(21, False, False, True))
+
+    def test_task_sources_are_skipped_when_task_post_is_already_done_or_blocked(self):
+        self.assertFalse(sky.should_process_tasks(12, True, False, True))
+        self.assertFalse(sky.should_process_tasks(12, False, True, True))
+        self.assertFalse(sky.should_process_tasks(12, False, False, False))
+
     def test_manual_slot_still_respects_daily_cap_and_duplicate_protection(self):
         day = "2026-12-28"
         sky.mark_daily_published(day, "tasks")
