@@ -12,14 +12,17 @@ from urllib.parse import urlparse
 def _trusted_9bit_url(value: object) -> bool:
     if not isinstance(value, str):
         return False
-    parsed = urlparse(value)
-    return (
-        parsed.scheme == "https"
-        and parsed.hostname == "9-bit.jp"
-        and parsed.port in (None, 443)
-        and not parsed.username
-        and not parsed.password
-    )
+    try:
+        parsed = urlparse(value)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname == "9-bit.jp"
+            and parsed.port in (None, 443)
+            and not parsed.username
+            and not parsed.password
+        )
+    except ValueError:
+        return False
 
 
 def validate_quests(data: object) -> list[str]:
