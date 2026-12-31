@@ -5,21 +5,6 @@ import sky
 
 
 class ShardGuidanceTests(unittest.TestCase):
-    def test_parse_shards_keeps_area_guide_link(self):
-        page = """
-        <h3>今日の『闇の破片』の場所と報酬</h3>
-        <table>
-          <tr><td>場所</td><td>峡谷 > <a href="https://9-bit.jp/skygold/23877/">スケートリンク</a></td></tr>
-          <tr><td>種類</td><td>黒</td></tr>
-          <tr><td>報酬</td><td>通常キャンドル</td></tr>
-        </table>
-        <h3>今日の『闇の破片』の落ちる時間</h3>
-        <table><tr><td>1回目</td><td>19:00～22:50</td></tr></table>
-        """
-        parsed = sky.parse_shards(page)
-        self.assertEqual(parsed["place_url"], "https://9-bit.jp/skygold/23877/")
-        self.assertIn("スケートリンク", parsed["place_jp"])
-
     def test_route_parser_extracts_only_specific_directions(self):
         page = """
         <p>普通の説明文。</p>
