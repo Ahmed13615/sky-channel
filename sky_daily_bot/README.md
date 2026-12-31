@@ -10,14 +10,15 @@
 لا يوجد API رسمي عام موثق لهذه البيانات. يعتمد المشروع على صفحات مجتمعية مع Retry وCache، ويرفض تاريخاً غير مطابق. تعذّر المصدر لا يعني عدم وجود شظايا. الترجمة الآلية قد تخطئ ويحتفظ البوت بالنص الأصلي عند فشلها.
 
 ## الوقت
-تاريخ اللعبة يحسب عبر America/Los_Angeles لتغطية PST/PDT. الجدولة 09:15 UTC بعد إعادة التعيين الصيفية والشتوية. أوقات الشظايا تطلب بتوقيت Los Angeles ثم تحول إلى Asia/Riyadh.
+تاريخ اللعبة يحسب عبر America/Los_Angeles لتغطية PST/PDT. الجدولة 09:15 UTC بعد إعادة التعيين الصيفية والشتوية. صفحة الشظايا تعرض وقتاً محلياً مع تسمية منطقة زمنية؛ يقرأ البوت هذه التسمية صراحة ثم يحول الأوقات إلى Asia/Riyadh. إذا غابت التسمية أو كانت غير مدعومة، يوقف النشر بدلاً من افتراض منطقة زمنية.
 
 ## إعداد BotFather وGitHub
 1. افتح @BotFather وأرسل /newbot واتبع الخطوات.
 2. احتفظ بالتوكن سرياً.
 3. أضف البوت إلى القناة أو المجموعة بصلاحية إرسال الرسائل.
 4. في GitHub افتح Settings ثم Secrets and variables ثم Actions.
-5. أضف TG_TOKEN وTG_CHANNEL كـ Repository Secrets.
+5. أضف TG_TOKEN كـ Repository Secret. أضف TG_CHANNEL كـ Secret أو Repository Variable.
+6. اختيارياً أضف CACHE_TTL_SECONDS كـ Repository Variable (الافتراضي 21600 ثانية).
 
 ## أوامر Telegram
 الأوامر /today و/quests و/shards و/status و/sources تحتاج خدمة Python تعمل باستمرار. GitHub Actions ليس استضافة دائمة لعملية polling.
