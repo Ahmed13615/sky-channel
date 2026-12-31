@@ -1183,7 +1183,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
 
     # The matching daily guide images are attached as one companion collage when available.
     parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:",
-              DAILY_QUEST_GUIDE_URL, ""]
+    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:", ""]
 
     parts.append(LINE)
     if s.get("unknown"):
@@ -1698,8 +1698,7 @@ def main():
             if collage_path:
                 collage_caption = (
                     "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\n"
-                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky.\n"
-                    + DAILY_QUEST_GUIDE_URL
+                    "المصدر: cotl pocket lab / SkyHelper — أدلة رسامي مجتمع Sky."
                 )
                 collage_result = tg_send_photo_file(
                     collage_path, collage_caption, token, channel
