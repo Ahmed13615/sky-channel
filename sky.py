@@ -18,12 +18,16 @@ from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from io import BytesIO
 import os
+import random
 import re
+import socket
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -55,14 +59,57 @@ MECCA = timezone(timedelta(hours=3))
 
 
 # ---------- fetch ----------
+MAX_FETCH_ATTEMPTS = 5
+MAX_FETCH_RETRY_WAIT = 12.0
+MAX_FETCH_BACKOFF = 8.0
+
+
+def _retry_after_seconds(error: Exception) -> float | None:
+    """Read Retry-After as seconds or an HTTP date, when supplied."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return None
+    value = error.headers.get("Retry-After") if error.headers else None
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value.strip()))
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _is_retryable_fetch_error(error: Exception) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 425, 429) or 500 <= error.code <= 599
+    if isinstance(error, urllib.error.URLError):
+        return True
+    return isinstance(error, (TimeoutError, socket.timeout, ConnectionError, OSError))
+
+
+def _fetch_retry_delay(error: Exception, attempt: int) -> float:
+    """Bounded exponential backoff with small jitter; Retry-After takes priority."""
+    retry_after = _retry_after_seconds(error)
+    if retry_after is not None:
+        return min(retry_after, MAX_FETCH_BACKOFF)
+    base = min(2 ** max(0, attempt - 1), MAX_FETCH_BACKOFF)
+    return min(base + random.uniform(0.0, 0.25), MAX_FETCH_BACKOFF)
+
+
 def fetch(url: str, tries: int = 3) -> str:
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
         "Accept-Language": "ja,en;q=0.8",
     })
+    attempts = max(1, min(int(tries), MAX_FETCH_ATTEMPTS))
     last = None
-    for _ in range(tries):
+    retry_wait = 0.0
+    for attempt in range(1, attempts + 1):
         started = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=40) as r:
@@ -77,9 +124,19 @@ def fetch(url: str, tries: int = 3) -> str:
             decoded = raw.decode("utf-8", "ignore")
             SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000)
             return decoded
-        except Exception as e:  # pragma: no cover
-            SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000, e)
-            last = e
+        except Exception as error:
+            SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000, error)
+            last = error
+            if attempt >= attempts or not _is_retryable_fetch_error(error):
+                break
+            delay = _fetch_retry_delay(error, attempt)
+            remaining = MAX_FETCH_RETRY_WAIT - retry_wait
+            if remaining <= 0:
+                break
+            delay = min(delay, remaining)
+            if delay > 0:
+                time.sleep(delay)
+                retry_wait += delay
     raise RuntimeError(f"تعذّر جلب {url}: {last}")
 
 
