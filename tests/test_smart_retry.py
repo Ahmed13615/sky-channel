@@ -77,9 +77,9 @@ class SmartFetchRetryTests(unittest.TestCase):
         self.assertEqual(stats["last_error"], "HTTPError")
 
     def test_does_not_retry_invalid_request(self):
-        with patch.object(sky.urllib.request, "urlopen") as request, patch.object(
-            sky.time, "sleep"
-        ) as sleep:
+        with patch.object(
+            sky.urllib.request, "urlopen", side_effect=ValueError("unknown url type")
+        ) as request, patch.object(sky.time, "sleep") as sleep:
             with self.assertRaisesRegex(RuntimeError, "تعذّر جلب"):
                 sky.fetch("not a valid URL", tries=3)
 
