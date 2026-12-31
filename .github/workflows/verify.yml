@@ -21,6 +21,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      - name: Run offline repository audit
+        run: python ops_health.py
+
       - name: Check Telegram token and channel permissions
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
@@ -30,6 +33,8 @@ jobs:
           import json
           import os
           import sys
+          import time
+          import urllib.error
           import urllib.parse
           import urllib.request
 
@@ -42,11 +47,25 @@ jobs:
               url = f"https://api.telegram.org/bot{token}/{method}"
               data = urllib.parse.urlencode(params or {}).encode()
               req = urllib.request.Request(url, data=data)
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  result = json.loads(response.read().decode())
-              if not result.get("ok"):
-                  raise RuntimeError(result.get("description", f"{method} failed"))
-              return result["result"]
+              last_error = None
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as response:
+                          result = json.loads(response.read().decode())
+                      if not result.get("ok"):
+                          raise RuntimeError(result.get("description", f"{method} failed"))
+                      return result["result"]
+                  except urllib.error.HTTPError as exc:
+                      if exc.code < 500 and exc.code != 429:
+                          raise RuntimeError(f"Telegram {method} returned HTTP {exc.code}") from exc
+                      last_error = exc
+                  except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                      last_error = exc
+                  if attempt < 2:
+                      time.sleep(2 ** attempt)
+              raise RuntimeError(
+                  f"Telegram {method} unavailable after 3 attempts: {type(last_error).__name__}"
+              )
 
           me = api("getMe")
           member = api("getChatMember", {"chat_id": channel, "user_id": me["id"]})
@@ -64,7 +83,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile sky.py translation.py shard_prediction.py tests/*.py
+        run: python -m py_compile sky.py translation.py shard_prediction.py ops_health.py tests/*.py
       - name: Test translation glossary and quality checks
         run: python -m unittest discover -s tests -v
       - name: Run dry test (publishing disabled)
