@@ -4,7 +4,10 @@ No network access, persistent state writes, or Telegram operations happen here.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
@@ -21,6 +24,10 @@ ALLOWED_NEWS_HOSTS = {
     "www.thatskygame.com",
     "thatgamecompany.helpshift.com",
 }
+FUZZY_NEWS_WINDOW = timedelta(hours=36)
+FUZZY_TITLE_MIN_LENGTH = 28
+FUZZY_TITLE_MIN_TOKENS = 4
+FUZZY_TITLE_SIMILARITY = 0.93
 
 
 def canonical_news_url(value: object) -> str | None:
@@ -68,6 +75,65 @@ def parse_news_timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def normalize_news_title(value: object) -> str:
+    """Normalize Unicode, case, punctuation and spacing for title comparison."""
+    if not isinstance(value, str):
+        return ""
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return "".join(char for char in normalized if char.isalnum())
+
+
+def _news_titles_match(left: str, right: str) -> bool:
+    """Conservative fuzzy comparison; short or generic headlines never match."""
+    a = normalize_news_title(left)
+    b = normalize_news_title(right)
+    if a == b and len(a) >= FUZZY_TITLE_MIN_LENGTH:
+        return True
+    if min(len(a), len(b)) < FUZZY_TITLE_MIN_LENGTH:
+        return False
+
+    tokens_a = set(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", left).casefold()))
+    tokens_b = set(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", right).casefold()))
+    if min(len(tokens_a), len(tokens_b)) < FUZZY_TITLE_MIN_TOKENS:
+        return False
+
+    similarity = SequenceMatcher(None, a, b, autojunk=False).ratio()
+    if similarity < FUZZY_TITLE_SIMILARITY:
+        return False
+    overlap = len(tokens_a & tokens_b) / max(1, len(tokens_a | tokens_b))
+    return overlap >= 0.72
+
+
+def _deduplicate_similar_titles(items: list[dict]) -> list[dict]:
+    """Keep the newest near-identical headline inside a short publication window."""
+    ordered = sorted(
+        items,
+        key=lambda item: (
+            parse_news_timestamp(item["ts"]),
+            item["url"],
+            normalize_news_title(item.get("title", "")),
+        ),
+        reverse=True,
+    )
+    kept: list[dict] = []
+    for candidate in ordered:
+        candidate_time = parse_news_timestamp(candidate["ts"])
+        duplicate = False
+        for existing in kept:
+            existing_time = parse_news_timestamp(existing["ts"])
+            if candidate_time is None or existing_time is None:
+                continue
+            if existing_time - candidate_time > FUZZY_NEWS_WINDOW:
+                # kept is newest-first; older entries cannot match this candidate.
+                break
+            if _news_titles_match(candidate.get("title", ""), existing.get("title", "")):
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(candidate)
+    return kept
+
+
 def filter_news_items(
     items: list[dict],
     known_urls: set[str] | None = None,
@@ -108,11 +174,11 @@ def filter_news_items(
         if current_item is None or timestamp > parse_news_timestamp(current_item["ts"]):
             selected[canonical] = candidate
 
-    return sorted(
+    # URL duplicates are collapsed first; fuzzy matching then catches the same
+    # story republished under a different trusted URL.
+    by_url = sorted(
         selected.values(),
-        key=lambda item: (
-            parse_news_timestamp(item["ts"]),
-            item["url"],
-        ),
+        key=lambda item: (parse_news_timestamp(item["ts"]), item["url"]),
         reverse=True,
     )
+    return _deduplicate_similar_titles(by_url)
