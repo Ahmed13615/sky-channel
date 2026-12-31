@@ -428,12 +428,12 @@ def validate_arabic_translation(source: str, translated: str | None) -> bool:
         return False
     if contains_japanese(result):
         return False
-    if re.search(r"ZXQSKYTERM\\d{4}QXZ", result):
+    if re.search(r"ZXQSKYTERM\d{4}QXZ", result):
         return False
-    if any(ord(char) < 32 and char not in "\\n\\t" for char in result):
+    if any(ord(char) < 32 and char not in "\n\t" for char in result):
         return False
     # Require actual Arabic letters, not merely Arabic punctuation or numerals.
-    if not re.search(r"[\\u0621-\\u064a\\u066e-\\u06d3]", result):
+    if not re.search(r"[\u0621-\u064a\u066e-\u06d3]", result):
         return False
     return True
 
