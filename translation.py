@@ -420,8 +420,20 @@ def contains_japanese(text: str) -> bool:
     return bool(re.search(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", text or ""))
 
 
+def _normalized_numeric_tokens(text: str) -> list[str]:
+    """Return numeric tokens with Arabic-Indic digits normalized to ASCII."""
+    tokens = re.findall(r"\d+(?:[.,:/-]\d+)*", text or "")
+    return [
+        token.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+        for token in tokens
+    ]
+
+
 def validate_arabic_translation(source: str, translated: str | None) -> bool:
-    """Reject empty, untranslated, malformed, or non-Arabic translation output."""
+    """Reject empty, untranslated, malformed, non-Arabic, or clearly incomplete output.
+
+    This is a conservative structural check, not a semantic translation evaluator.
+    """
     original = (source or "").strip()
     result = (translated or "").strip()
     if not original or not result or result == original:
@@ -434,6 +446,21 @@ def validate_arabic_translation(source: str, translated: str | None) -> bool:
         return False
     # Require actual Arabic letters, not merely Arabic punctuation or numerals.
     if not re.search(r"[\u0621-\u064a\u066e-\u06d3]", result):
+        return False
+
+    # Announcements often contain dates, version numbers, quantities, and times.
+    # Losing one of these can materially change game instructions or event details.
+    source_numbers = _normalized_numeric_tokens(original)
+    translated_numbers = _normalized_numeric_tokens(result)
+    remaining = list(translated_numbers)
+    for number in source_numbers:
+        if number not in remaining:
+            return False
+        remaining.remove(number)
+
+    # Reject outputs that are implausibly short for a substantial announcement.
+    # Short phrases and glossary entries are deliberately exempt from this heuristic.
+    if len(original) >= 120 and len(result) < max(20, int(len(original) * 0.10)):
         return False
     return True
 
