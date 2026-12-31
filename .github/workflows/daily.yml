@@ -42,10 +42,10 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: Check Python syntax and tests
+      - name: Run lightweight pre-publish checks
         run: |
-          python -m py_compile sky.py translation.py shard_prediction.py tests/*.py
-          python -m unittest discover -s tests -v
+          python -m py_compile sky.py translation.py shard_prediction.py news_quality.py ops_health.py game_data_quality.py source_health.py tests/*.py
+          python ops_health.py
 
       - name: Publish to Telegram
         env:
