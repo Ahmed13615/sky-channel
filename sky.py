@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from translation import translate_jp_to_ar, translate_to_ar
-from news_quality import filter_news_items
+from news_quality import filter_news_items, normalize_sitemap_timestamp
 from game_data_quality import validate_events, validate_quests, validate_shard
 from source_health import SourceHealthMonitor
 from shard_prediction import get_daily_shard
@@ -722,7 +722,10 @@ def sitemap_entries() -> list[dict]:
             if u in seen:
                 continue
             seen.add(u)
-            out.append({"url": u, "lastmod": lm.group(1) if lm else ""})
+            lastmod = normalize_sitemap_timestamp(lm.group(1) if lm else "")
+            if not lastmod:
+                continue
+            out.append({"url": u, "lastmod": lastmod})
     if successful_sitemaps == 0:
         raise RuntimeError("تعذّر الوصول إلى جميع خرائط الأخبار؛ لن نعتبر ذلك عدم وجود أخبار")
     out.sort(key=lambda x: x["lastmod"], reverse=True)
