@@ -46,7 +46,7 @@ def lines(page):
  return [html.unescape(x).strip() for x in s.get_text("\n").splitlines() if x.strip()]
 
 def valid_date(ls,day):
- months="January February March April May June July August September October November December"
+ months="January|February|March|April|May|June|July|August|September|October|November|December"
  p=re.compile(rf"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+\d{{1,2}}\s+(?:{months})\s+\d{{4}}")
  for x in ls[:30]:
   m=p.search(x)
@@ -89,7 +89,7 @@ def parse_shards(page,day):
  day_label=day.strftime("%-d %b")
  day_index=next((i for i,x in enumerate(ls[:45]) if day_label in x),None)
  if day_index is None: raise ValueError("تاريخ صفحة الشظايا غير مثبت")
- sec=ls[day_index:day_index+28]
+ sec=ls[max(0,day_index-1):day_index+28]
  if any(re.search(r"\bNo eruption\b|\bNo shard\b",x,re.I) for x in sec[:12]):
   return {"exists":False,"status":"مؤكد من المصدر","world":"لا يوجد شظايا","map":"لا يوجد شظايا","color":"لا يوجد شظايا","reward":"لا يوجد شظايا","times":[],"route":["لا يوجد شظايا"],"notes":["لا يوجد شظايا"]}
  t=next((n for n,x in enumerate(sec) if x in {"Dangerous","Regular"}),None)
