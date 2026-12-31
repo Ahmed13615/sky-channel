@@ -10,6 +10,7 @@
     python3 sky.py              # ينشر في القناة (يحتاج TG_TOKEN و TG_CHANNEL)
 """
 import argparse
+import atexit
 import html
 import json
 import unicodedata
@@ -29,9 +30,18 @@ from pathlib import Path
 from translation import translate_jp_to_ar, translate_to_ar
 from news_quality import filter_news_items
 from game_data_quality import validate_events, validate_quests, validate_shard
+from source_health import SourceHealthMonitor
 from shard_prediction import get_daily_shard
 
 BASE = Path(__file__).resolve().parent
+
+SOURCE_HEALTH = SourceHealthMonitor()
+
+def _print_source_health_report() -> None:
+    for line in SOURCE_HEALTH.report_lines():
+        print(line, file=sys.stderr)
+
+atexit.register(_print_source_health_report)
 QUEST_URL = "https://9-bit.jp/skygold/6593"
 SHARD_URL = "https://9-bit.jp/skygold/23767/"
 DAILY_QUEST_GUIDE_URL = "https://cotlpocketlab.com/en/daily"
@@ -53,16 +63,22 @@ def fetch(url: str, tries: int = 3) -> str:
     })
     last = None
     for _ in range(tries):
+        started = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=40) as r:
                 raw = r.read()
             for enc in ("utf-8", "cp932"):
                 try:
-                    return raw.decode(enc)
+                    decoded = raw.decode(enc)
+                    SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000)
+                    return decoded
                 except UnicodeDecodeError:
                     continue
-            return raw.decode("utf-8", "ignore")
+            decoded = raw.decode("utf-8", "ignore")
+            SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000)
+            return decoded
         except Exception as e:  # pragma: no cover
+            SOURCE_HEALTH.record(url, (time.monotonic() - started) * 1000, e)
             last = e
     raise RuntimeError(f"تعذّر جلب {url}: {last}")
 
