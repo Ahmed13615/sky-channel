@@ -75,7 +75,7 @@ def parse_quests(page,day):
  if b is None: raise ValueError("نهاية قسم المهام غير واضحة")
  raw=[]
  for x in ls[a+1:b]:
-  m=re.match(r"^\s*\d+\s*[.)]\s*(.+)$",x)
+  m=re.match(r"^\s*\d+\s*[.)]\s*(.+?)\s*$",x)
   if m: raw.append(m.group(1).strip())
  if len(raw)!=4: raise ValueError(f"المصدر أعاد {len(raw)} مهام فقط")
  out=[]
@@ -96,7 +96,7 @@ def parse_shards(page,day):
  if t is None: raise ValueError("نوع الشظية غير موجود")
  mp=next((x for x in sec[:t] if x in MAPS),None); realm=next((x for x in sec[:t] if x in REALMS),None)
  reward=next((x for x in sec[t+1:t+8] if re.fullmatch(r"\d+(?:\.\d+)?",x)),None)
- matches=re.findall(r"(\d{2}:\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2}:\d{2})","\n".join(sec[t+1:]))
+ matches=re.findall(r"(?:\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(\d{2}:\d{2}:\d{2})\s*[–-]\s*(?:\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(\d{2}:\d{2}:\d{2})","\n".join(sec[t+1:]))
  # The page says its windows are shown in the visitor's local time. Read that
  # explicit timezone label; never assume the scraper machine is in Los Angeles.
  tz_match=next((re.search(r"\b(\d{1,2}:\d{2})\s+(GMT[+-]\d{1,2}|UTC[+-]\d{1,2}|[A-Z]{2,5})\b",x) for x in ls[:20] if re.search(r"\b(\d{1,2}:\d{2})\s+(GMT[+-]\d{1,2}|UTC[+-]\d{1,2}|[A-Z]{2,5})\b",x)),None)
