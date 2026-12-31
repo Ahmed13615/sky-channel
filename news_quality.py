@@ -35,6 +35,8 @@ def canonical_news_url(value: object) -> str | None:
         return None
     if parsed.scheme.lower() != "https" or host not in ALLOWED_NEWS_HOSTS:
         return None
+    if host.startswith("www."):
+        host = host[4:]
     if parsed.username or parsed.password or port not in (None, 443):
         return None
     if not parsed.path.startswith("/") or "\\" in parsed.path:
