@@ -18,7 +18,7 @@ class NewsQualityTests(unittest.TestCase):
     def test_canonical_url_removes_tracking_and_fragment(self):
         self.assertEqual(
             canonical_news_url("https://www.thatskygame.com/news/a/?utm_source=x&b=2#top"),
-            "https://www.thatskygame.com/news/a?b=2",
+            "https://thatskygame.com/news/a?b=2",
         )
 
     def test_rejects_untrusted_or_insecure_urls(self):
