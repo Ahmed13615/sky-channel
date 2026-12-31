@@ -420,6 +420,24 @@ def contains_japanese(text: str) -> bool:
     return bool(re.search(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", text or ""))
 
 
+def validate_arabic_translation(source: str, translated: str | None) -> bool:
+    """Reject empty, untranslated, malformed, or non-Arabic translation output."""
+    original = (source or "").strip()
+    result = (translated or "").strip()
+    if not original or not result or result == original:
+        return False
+    if contains_japanese(result):
+        return False
+    if re.search(r"ZXQSKYTERM\\d{4}QXZ", result):
+        return False
+    if any(ord(char) < 32 and char not in "\\n\\t" for char in result):
+        return False
+    # Require actual Arabic letters, not merely Arabic punctuation or numerals.
+    if not re.search(r"[\\u0621-\\u064a\\u066e-\\u06d3]", result):
+        return False
+    return True
+
+
 def _google_request(text: str, host: str, source_lang: str = "ja") -> str:
     global _last_request_at
     # A small global delay reduces bursts when several daily tasks are translated.
@@ -524,8 +542,8 @@ def _translate_auto_cached(source: str) -> str | None:
     try:
         translated = _request_translation_auto(source)
         translated = re.sub(r"[ \\t]+", " ", translated).strip()
-        if not translated or translated == source or contains_japanese(translated):
-            raise ValueError("Translation failed quality checks")
+        if not validate_arabic_translation(source, translated):
+            raise ValueError("Translation failed Arabic output quality checks")
         return translated
     except Exception as exc:
         print(f"تعذّرت ترجمة الإعلان الرسمي: {exc}", file=sys.stderr)
@@ -553,8 +571,8 @@ def _translate_cached(source: str) -> str | None:
         translated = _request_translation(protected) if protected != source else _request_translation(source)
         translated = _restore_terms(translated, replacements)
         translated = re.sub(r"[ \t]+", " ", translated).strip()
-        if not translated or translated == source or contains_japanese(translated):
-            raise ValueError("Translation failed quality checks or left Japanese text untranslated")
+        if not validate_arabic_translation(source, translated):
+            raise ValueError("Translation failed Arabic output quality checks")
         return translated
     except Exception as exc:
         print(f"تعذّرت الترجمة اليابانية إلى العربية: {exc}", file=sys.stderr)
