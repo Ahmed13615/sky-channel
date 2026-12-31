@@ -68,7 +68,7 @@ class NewsQualityTests(unittest.TestCase):
         result = filter_news_items(items, now=self.now)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["title"], "New title")
-        self.assertEqual(result[0]["url"], "https://www.9-bit.jp/post/1")
+        self.assertEqual(result[0]["url"], "https://9-bit.jp/post/1")
 
     def test_result_is_sorted_newest_first(self):
         items = [
