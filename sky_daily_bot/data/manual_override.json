@@ -1,0 +1,7 @@
+{
+ "date":null,
+ "confirmed":false,
+ "admin_note":"أدخل بيانات اليوم بعد التحقق. التاريخ هو تاريخ اللعبة في America/Los_Angeles.",
+ "quests":[],
+ "shards":{"exists":false,"status":"غير مؤكّد","world":"لا يوجد شظايا","map":"لا يوجد شظايا","color":"لا يوجد شظايا","reward":"لا يوجد شظايا","times":[],"route":["لا يوجد شظايا"],"notes":["لا يوجد شظايا"]}
+}
