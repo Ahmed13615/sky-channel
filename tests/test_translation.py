@@ -356,5 +356,40 @@ class OfficialAnnouncementTranslationTests(unittest.TestCase):
             provider.assert_not_called()
 
 
+class TranslationQualityGuardTests(unittest.TestCase):
+    def test_accepts_arabic_translation(self):
+        self.assertTrue(translation.validate_arabic_translation(
+            "A new season begins", "يبدأ موسم جديد"
+        ))
+
+    def test_rejects_empty_or_unchanged_translation(self):
+        self.assertFalse(translation.validate_arabic_translation("Hello", ""))
+        self.assertFalse(translation.validate_arabic_translation("Hello", "Hello"))
+
+    def test_rejects_translation_without_arabic_letters(self):
+        self.assertFalse(translation.validate_arabic_translation("Hello", "123 !!!"))
+        self.assertFalse(translation.validate_arabic_translation("Hello", "New season"))
+
+    def test_rejects_residual_japanese_and_protected_tokens(self):
+        self.assertFalse(translation.validate_arabic_translation("季節", "الموسم 季節"))
+        self.assertFalse(translation.validate_arabic_translation(
+            "精霊", "ZXQSKYTERM0000QXZ روح"
+        ))
+
+    def test_rejects_control_characters(self):
+        self.assertFalse(translation.validate_arabic_translation("Hello", "نص\\x00عربي"))
+
+    def test_english_announcement_cache_uses_quality_guard(self):
+        translation._translate_auto_cached.cache_clear()
+        with patch.object(translation, "_request_translation_auto", return_value="Untranslated text"):
+            self.assertIsNone(translation.translate_to_ar("An announcement"))
+
+    def test_japanese_translation_cache_uses_quality_guard(self):
+        translation._translate_cached.cache_clear()
+        with patch.object(translation, "_request_translation", return_value="Untranslated text"):
+            self.assertIsNone(translation.translate_jp_to_ar("未知の文章"))
+
+
+
 if __name__ == "__main__":
     unittest.main()
