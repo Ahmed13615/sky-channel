@@ -37,7 +37,7 @@ def cached(name,url,day):
  except Exception:
   if p.exists():
    x=json.loads(p.read_text(encoding="utf-8"))
-   if x.get("date")==day and time.time()-x.get("at",0)<21600: return x["html"],"ذاكرة مؤقتة لنفس التاريخ"
+   if x.get("date")==day and time.time()-x.get("at",0)<int(os.getenv("CACHE_TTL_SECONDS","21600")): return x["html"],"ذاكرة مؤقتة لنفس التاريخ"
   raise
 
 def lines(page):
