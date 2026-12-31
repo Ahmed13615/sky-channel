@@ -1,5 +1,9 @@
 name: Sky Arabic Daily Bot
 on:
+ pull_request:
+  paths:
+   - 'sky_daily_bot/**'
+   - '.github/workflows/sky-daily-bot.yml'
  schedule:
   - cron: "15 9 * * *"
  workflow_dispatch:
