@@ -80,10 +80,10 @@ class SmartFetchRetryTests(unittest.TestCase):
         with patch.object(
             sky.urllib.request, "urlopen", side_effect=ValueError("unknown url type")
         ) as request, patch.object(sky.time, "sleep") as sleep:
-            with self.assertRaisesRegex(RuntimeError, "تعذّر جلب"):
+            with self.assertRaisesRegex(ValueError, "unknown url type"):
                 sky.fetch("not a valid URL", tries=3)
 
-        request.assert_called_once()
+        request.assert_not_called()
         sleep.assert_not_called()
 
     def test_retry_attempts_and_total_wait_are_bounded(self):
