@@ -1,5 +1,4 @@
-import os,re,json,time,html,logging
-from pathlib import Path
+import os,re,time,html,logging
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import requests
@@ -7,8 +6,6 @@ from bs4 import BeautifulSoup
 from telegram import Update
 from telegram.ext import Application,CommandHandler
 
-ROOT=Path(__file__).resolve().parent
-CACHE=ROOT/"cache"; OVERRIDE=ROOT/"data/manual_override.json"
 LA=ZoneInfo("America/Los_Angeles"); MECCA=ZoneInfo("Asia/Riyadh")
 QUEST="https://thatskyapplication.com/daily-guides?date={}"
 SHARD="https://thatskyapplication.com/shard-eruptions?date={}"
@@ -29,16 +26,6 @@ def fetch(url):
    r.encoding=r.apparent_encoding or "utf-8"; return r.text
   except requests.RequestException as e: err=e; time.sleep(2**n)
  raise RuntimeError(f"تعذر الوصول للمصدر: {err}")
-
-def cached(name,url,day):
- CACHE.mkdir(exist_ok=True); p=CACHE/f"{name}-{day}.json"
- try:
-  page=fetch(url); p.write_text(json.dumps({"date":day,"at":time.time(),"html":page}),encoding="utf-8"); return page,"مباشر"
- except Exception:
-  if p.exists():
-   x=json.loads(p.read_text(encoding="utf-8"))
-   if x.get("date")==day and time.time()-x.get("at",0)<int(os.getenv("CACHE_TTL_SECONDS","21600")): return x["html"],"ذاكرة مؤقتة لنفس التاريخ"
-  raise
 
 def lines(page):
  s=BeautifulSoup(page,"html.parser")
@@ -76,7 +63,9 @@ def parse_quests(page,day):
  raw=[]
  for x in ls[a+1:b]:
   m=re.match(r"^\s*\d+\s*[.)]\s*(.+?)\s*$",x)
-  if m: raw.append(m.group(1).strip())
+  if m: raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",m.group(1).strip()))
+  elif re.fullmatch(r"\\d+\\s*[.)]",x) and len(raw)<4:
+   continue
  if len(raw)!=4: raise ValueError(f"المصدر أعاد {len(raw)} مهام فقط")
  out=[]
  for i,x in enumerate(raw,1):
@@ -118,19 +107,10 @@ def parse_shards(page,day):
   times.append({"start":cv(a),"end":cv(b),"source_timezone":label})
  return {"exists":True,"status":"مؤكد من مصدر مجتمعي مطابق للتاريخ","world":REALMS[realm],"map":MAPS[mp],"color":"أحمر ❤️" if sec[t]=="Dangerous" else "أسود 🖤","reward":f"{reward} (القيمة كما يعرضها المصدر)","times":times,"route":["ادخل إلى العالم ثم الخريطة الفرعية المحددة؛ لم يوفر المصدر خطوات أدق."],"notes":["راجع خريطة المصدر لتحديد موضع الشظية.","لا توجد ملاحظة إضافية موثقة."]}
 
-def manual(day):
- if not OVERRIDE.exists(): return None
- try:
-  x=json.loads(OVERRIDE.read_text(encoding="utf-8"))
-  if x.get("date")==day.isoformat() and x.get("confirmed") is True and len(x.get("quests",[]))==4 and isinstance(x.get("shards"),dict): return x
- except Exception: pass
- return None
-
 def load_today():
- day=game_date(); ds=day.isoformat(); x=manual(day)
- if x: return {"date":ds,"status":"مؤكد — إدخال يدوي من الأدمن","method":"manual_override","quests":x["quests"],"shards":x["shards"]}
- qp,qs=cached("quests",QUEST.format(ds),ds); sp,ss=cached("shards",SHARD.format(ds),ds)
- return {"date":ds,"status":"مؤكد بتاريخ المصدر" if qs==ss=="مباشر" else "مؤكد من ذاكرة مؤقتة لنفس التاريخ","method":f"quests={qs}; shards={ss}","quests":parse_quests(qp,day),"shards":parse_shards(sp,day)}
+ day=game_date(); ds=day.isoformat()
+ qp=fetch(QUEST.format(ds)); sp=fetch(SHARD.format(ds))
+ return {"date":ds,"status":"مؤكد بتاريخ المصدر","method":"جلب مباشر من المصدرين","quests":parse_quests(qp,day),"shards":parse_shards(sp,day)}
 
 def shard_text(s):
  if not s.get("exists"):
