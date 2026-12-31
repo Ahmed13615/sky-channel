@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from news_quality import (canonical_news_url, filter_news_items, parse_news_timestamp,\n                          normalize_sitemap_timestamp)
+from news_quality import (canonical_news_url, filter_news_items, parse_news_timestamp,
+                          normalize_sitemap_timestamp)
 
 
 class NewsQualityTests(unittest.TestCase):
