@@ -1,6 +1,6 @@
 import os,re,json,time,html,logging
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parent
 CACHE=ROOT/"cache"; OVERRIDE=ROOT/"data/manual_override.json"
 LA=ZoneInfo("America/Los_Angeles"); MECCA=ZoneInfo("Asia/Riyadh")
 QUEST="https://thatskyapplication.com/daily-guides?date={}"
-SHARD="https://thatskyapplication.com/shard-eruptions?date={}&timezone=America%2FLos_Angeles"
+SHARD="https://thatskyapplication.com/shard-eruptions?date={}"
 SOURCES=[("المهام اليومية","https://thatskyapplication.com/daily-guides","مجتمعي"),("الشظايا","https://thatskyapplication.com/shard-eruptions","مجتمعي"),("إعادة التعيين","https://thatgamecompany.helpshift.com/hc/en/17-sky-children-of-the-light/faq/661-when-do-daily-quests-and-candles-reset-1615485312/","رسمي")]
 REALMS={"Daylight Prairie":"مرج ضوء النهار","Hidden Forest":"الغابة المخفية","Valley of Triumph":"وادي النصر","Golden Wasteland":"الأرض القاحلة","Vault of Knowledge":"ضوء المعرفة"}
 MAPS={"Butterfly Fields":"حقول الفراشات","Prairie Cave":"كهف المرج","Sanctuary Islands":"جزر الملاذ","Bird Nest":"عش الطيور","Forest Brook":"جدول الغابة","Boneyard":"مقبرة الغابة","The Treehouse":"بيت الشجرة","Village of Dreams":"قرية الأحلام","Frozen Lake":"البحيرة المتجمدة","Hermit Valley":"وادي الناسك","Forgotten Ark":"الفلك المنسي","Starlight Desert":"صحراء ضوء النجوم","Jellyfish Cove":"خليج قناديل البحر","The Battlefield":"ساحة المعركة","Temple of the Prairie":"معبد المرج"}
@@ -86,22 +86,36 @@ def parse_quests(page,day):
 
 def parse_shards(page,day):
  ls=lines(page)
- if not any(day.strftime("%-d %b") in x for x in ls[:40]): raise ValueError("تاريخ صفحة الشظايا غير مثبت")
- if any(re.search(r"\bNo eruption\b|\bNo shard\b",x,re.I) for x in ls[:55]):
+ day_label=day.strftime("%-d %b")
+ day_index=next((i for i,x in enumerate(ls[:45]) if day_label in x),None)
+ if day_index is None: raise ValueError("تاريخ صفحة الشظايا غير مثبت")
+ sec=ls[day_index:day_index+28]
+ if any(re.search(r"\bNo eruption\b|\bNo shard\b",x,re.I) for x in sec[:12]):
   return {"exists":False,"status":"مؤكد من المصدر","world":"لا يوجد شظايا","map":"لا يوجد شظايا","color":"لا يوجد شظايا","reward":"لا يوجد شظايا","times":[],"route":["لا يوجد شظايا"],"notes":["لا يوجد شظايا"]}
- i=next((n for n,x in enumerate(ls) if re.search(r"\bToday\b",x)),0); sec=ls[i:i+40]
  t=next((n for n,x in enumerate(sec) if x in {"Dangerous","Regular"}),None)
  if t is None: raise ValueError("نوع الشظية غير موجود")
  mp=next((x for x in sec[:t] if x in MAPS),None); realm=next((x for x in sec[:t] if x in REALMS),None)
  reward=next((x for x in sec[t+1:t+8] if re.fullmatch(r"\d+(?:\.\d+)?",x)),None)
  matches=re.findall(r"(\d{2}:\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2}:\d{2})","\n".join(sec[t+1:]))
+ # The page says its windows are shown in the visitor's local time. Read that
+ # explicit timezone label; never assume the scraper machine is in Los Angeles.
+ tz_match=next((re.search(r"\b(\d{1,2}:\d{2})\s+(GMT[+-]\d{1,2}|UTC[+-]\d{1,2}|[A-Z]{2,5})\b",x) for x in ls[:20] if re.search(r"\b(\d{1,2}:\d{2})\s+(GMT[+-]\d{1,2}|UTC[+-]\d{1,2}|[A-Z]{2,5})\b",x)),None)
+ if not tz_match: raise ValueError("لم يذكر المصدر المنطقة الزمنية لجدول الشظايا")
+ label=tz_match.group(2)
+ offsets={"UTC":0,"GMT":0,"CET":1,"CEST":2,"EET":2,"EEST":3,"EST":-5,"EDT":-4,"CST":-6,"CDT":-5,"MST":-7,"MDT":-6,"PST":-8,"PDT":-7,"BST":1}
+ if label.startswith(("GMT","UTC")):
+  m=re.fullmatch(r"(?:GMT|UTC)([+-])(\d{1,2})",label)
+  offset=(1 if m.group(1)=="+" else -1)*int(m.group(2)) if m else 0
+ elif label in offsets: offset=offsets[label]
+ else: raise ValueError(f"المنطقة الزمنية غير مدعومة بأمان: {label}")
+ source_tz=timezone(timedelta(hours=offset))
  if not mp or not realm or not reward or not matches: raise ValueError("بيانات الشظية غير مكتملة")
  times=[]
  for a,b in matches:
   def cv(s):
-   h,m,_=map(int,s.split(":")); d=datetime(2000,1,1,h,m,tzinfo=LA).astimezone(MECCA)
+   h,m,_=map(int,s.split(":")); d=datetime(2000,1,1,h,m,tzinfo=source_tz).astimezone(MECCA)
    return f"{d.hour%12 or 12}:{d.minute:02d} {'ص' if d.hour<12 else 'م'}"
-  times.append({"start":cv(a),"end":cv(b)})
+  times.append({"start":cv(a),"end":cv(b),"source_timezone":label})
  return {"exists":True,"status":"مؤكد من مصدر مجتمعي مطابق للتاريخ","world":REALMS[realm],"map":MAPS[mp],"color":"أحمر ❤️" if sec[t]=="Dangerous" else "أسود 🖤","reward":f"{reward} (القيمة كما يعرضها المصدر)","times":times,"route":["ادخل إلى العالم ثم الخريطة الفرعية المحددة؛ لم يوفر المصدر خطوات أدق."],"notes":["راجع خريطة المصدر لتحديد موضع الشظية.","لا توجد ملاحظة إضافية موثقة."]}
 
 def manual(day):
