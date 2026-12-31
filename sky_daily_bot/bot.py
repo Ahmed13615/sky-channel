@@ -63,16 +63,16 @@ def parse_quests(page,day):
  raw=[]
  pending_number=False
  for x in ls[a+1:b]:
-  m=re.match(r"^\\s*\\d+\\s*[.)]\\s*(.*?)\\s*$",x)
+  m=re.match(r"^\s*\d+\s*[.)]\s*(.*?)\s*$",x)
   if m:
    value=m.group(1).strip()
    if value:
-    raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",value).strip())
+    raw.append(re.sub(r"^\[Button:\s*|\]$","",value).strip())
     pending_number=False
    else:
     pending_number=True
   elif pending_number:
-   raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",x).strip())
+   raw.append(re.sub(r"^\[Button:\s*|\]$","",x).strip())
    pending_number=False
  if len(raw)!=4: raise ValueError(f"المصدر أعاد {len(raw)} مهام فقط")
  out=[]
