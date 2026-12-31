@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone, date
-from bot import game_date, shard_text, render, parse_quests, parse_shards
+from unittest.mock import patch\nfrom bot import game_date, shard_text, render, parse_quests, parse_shards, load_today
 
 QUEST_FIXTURE = """
 <h1>Thursday, 31 December 2026</h1>
@@ -50,7 +50,7 @@ class Tests(unittest.TestCase):
         self.assertIn("لا يوجد شظايا", shard["world"])
     def test_no_shards_phrase_is_repeated(self):
         self.assertGreaterEqual("\\n".join(shard_text({"exists":False})).count("لا يوجد شظايا"), 9)
-    def test_status_visible(self):
+    def test_load_today_fails_instead_of_using_stored_fallback(self):\n        with patch("bot.game_date", return_value=date(2026,12,31)), patch("bot.fetch", side_effect=RuntimeError("source offline")):\n            with self.assertRaisesRegex(RuntimeError, "source offline"):\n                load_today()\n    def test_status_visible(self):
         d={"date":"2026-12-31","status":"غير مؤكّد","quests":[{"number":i,"text_ar":"مهمة","location_ar":"غير محدد"} for i in range(1,5)],"shards":{"exists":False}}
         self.assertIn("غير مؤكّد",render(d))
 if __name__ == "__main__":
