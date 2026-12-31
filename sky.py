@@ -237,10 +237,10 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
         for url in urls:
             try:
                 q = parse_quests(fetch(url))
-            quality_errors = validate_quests(q)
-            if quality_errors:
-                print(f"بيانات المهام مرفوضة من {url}: {'؛ '.join(quality_errors)}", file=sys.stderr)
-                continue
+                quality_errors = validate_quests(q)
+                if quality_errors:
+                    print(f"بيانات المهام مرفوضة من {url}: {'؛ '.join(quality_errors)}", file=sys.stderr)
+                    continue
             except Exception as e:
                 print(f"تعذّر {url}: {e}", file=sys.stderr)
                 continue
