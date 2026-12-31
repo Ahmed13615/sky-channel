@@ -28,6 +28,7 @@ from pathlib import Path
 
 from translation import translate_jp_to_ar, translate_to_ar
 from news_quality import filter_news_items
+from game_data_quality import validate_events, validate_quests, validate_shard
 from shard_prediction import get_daily_shard
 
 BASE = Path(__file__).resolve().parent
@@ -236,6 +237,10 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
         for url in urls:
             try:
                 q = parse_quests(fetch(url))
+            quality_errors = validate_quests(q)
+            if quality_errors:
+                print(f"بيانات المهام مرفوضة من {url}: {'؛ '.join(quality_errors)}", file=sys.stderr)
+                continue
             except Exception as e:
                 print(f"تعذّر {url}: {e}", file=sys.stderr)
                 continue
@@ -351,6 +356,9 @@ def get_shards(wait: int = 0) -> dict:
     while True:
         try:
             shard = get_daily_shard()
+            quality_errors = validate_shard(shard)
+            if quality_errors:
+                raise RuntimeError("بيانات الشظية غير صالحة: " + "؛ ".join(quality_errors))
             if shard.get("warning"):
                 raise RuntimeError(f"Sky Shards تحذير: {shard.get('warning')}")
             if shard.get("none"):
@@ -445,6 +453,9 @@ def get_events() -> list[dict]:
         if en < st:
             en = en.replace(year=en.year + 1)
         out.append({"link": a.group(1), "title_jp": a.group(2).strip(), "start": st, "end": en})
+    quality_errors = validate_events(out)
+    if quality_errors:
+        raise RuntimeError("بيانات الأحداث غير صالحة: " + "؛ ".join(quality_errors))
     return out
 
 
