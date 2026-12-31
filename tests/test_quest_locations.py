@@ -102,7 +102,7 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertIn("الموقع: المرج > عش الطيور", post)
         self.assertIn("الموقع: غير محدد في المصدر", post)
 
-    def test_post_includes_daily_photo_guide_source_link(self):
+    def test_post_mentions_quest_images_without_publishing_source_link(self):
         q = {
             "realm_jp": "草原",
             "quests": [{"id": str(i), "jp": f"task {i}"} for i in range(4)],
@@ -113,7 +113,8 @@ class DailyQuestLocationTests(unittest.TestCase):
             post, _ = sky.build_post(q, shard)
 
         self.assertIn("صور المهام الموثوقة", post)
-        self.assertIn(sky.DAILY_QUEST_GUIDE_URL, post)
+        self.assertNotIn(sky.DAILY_QUEST_GUIDE_URL, post)
+        self.assertNotRegex(post, r"https?://")
 
     def test_post_keeps_publishing_when_quest_translation_is_unavailable(self):
         q = {
