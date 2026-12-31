@@ -241,48 +241,6 @@ def enrich_quest_locations(q: dict) -> dict:
 
 
 
-# ---------- shards ----------
-def parse_shards(page: str) -> dict:
-    out = {"none": True, "found": False, "place_jp": None, "place_url": None,
-           "kind_jp": None, "reward_jp": None, "times_jp": [], "range_jp": ""}
-    tbl = block_after(page, "今日の『闇の破片』の場所と報酬")
-    if tbl:
-        for raw_row in re.findall(r"<tr[^>]*>(.*?)</tr>", tbl, flags=re.S):
-            cells = table_rows("<table><tr>" + raw_row + "</tr></table>")
-            if not cells:
-                continue
-            row = cells[0]
-            if len(row) == 1:
-                out["range_jp"] = row[0][1]
-                continue
-            if len(row) < 2:
-                continue
-            k, v = row[0][1], row[1][1]
-            raw_cells = re.findall(r"<(?:th|td)[^>]*>(.*?)</(?:th|td)>", raw_row, flags=re.S)
-            if "場所" in k:
-                out["place_jp"] = v
-                if len(raw_cells) > 1:
-                    link = re.search(r"""href=["'](https://(?:www\.)?9-bit\.jp/skygold/\d+/?)[\'"]""",
-                                     raw_cells[1], flags=re.I)
-                    if link:
-                        out["place_url"] = link.group(1).replace("www.9-bit.jp", "9-bit.jp")
-            elif "種類" in k:
-                out["kind_jp"] = v
-            elif "報酬" in k:
-                out["reward_jp"] = v
-    tbl2 = block_after(page, "今日の『闇の破片』の落ちる時間")
-    if tbl2:
-        for cells in table_rows(tbl2):
-            if len(cells) < 2:
-                continue
-            if "回目" in cells[0][1] and cells[1][1] not in ("–", "-", ""):
-                out["times_jp"].append(cells[1][1])
-    place = (out["place_jp"] or "").strip()
-    out["none"] = place in ("", "なし", "–", "-")
-    # صفحة ما فيها بلوك الشظايا أصلًا (404 أو مقال ثاني) ما تنحسب «لا يوجد شظايا»
-    out["found"] = bool(tbl or tbl2)
-    return out
-
 
 # ---------- sources ----------
 def hub_links(keyword: str) -> list[str]:
@@ -1172,15 +1130,6 @@ def jst_to_mecca(hhmm: str) -> str:
     dt = datetime(2000, 1, 1, int(m.group(1)), int(m.group(2)), tzinfo=JST).astimezone(MECCA)
     return dt.strftime("%H:%M")
 
-
-def times_list(times_jp) -> list[str]:
-    out = []
-    for t in times_jp:
-        for piece in re.findall(r"\d{1,2}:\d{2}", t):
-            v = jst_to_mecca(piece)
-            if v not in out:
-                out.append(v)
-    return out
 
 
 def ar_clock(hhmm: str) -> str:
