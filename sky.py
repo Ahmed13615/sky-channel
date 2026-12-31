@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from translation import translate_jp_to_ar, translate_to_ar
+from news_quality import filter_news_items
 from shard_prediction import get_daily_shard
 
 BASE = Path(__file__).resolve().parent
@@ -988,6 +989,14 @@ def get_news(limit: int = 3) -> list[dict]:
         current_seen = state_string_list(state, "seen", NEWS_STATE)
         state["seen"] = list(dict.fromkeys(current_seen + skipped))
         save_state(NEWS_STATE, state)
+    # Normalize article URLs, reject stale/future/invalid candidates, and collapse
+    # tracking-URL variants before editorial ranking. This is pure and never writes state.
+    out = filter_news_items(
+        out,
+        known_urls=known,
+        now=datetime.now(timezone.utc),
+        max_age=timedelta(days=NEWS_WINDOW),
+    )
     out.sort(key=news_sort_key, reverse=True)
     return out[:max(0, limit)]
 
