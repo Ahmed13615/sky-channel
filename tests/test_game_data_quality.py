@@ -16,7 +16,7 @@ class QuestQualityTests(unittest.TestCase):
 
     def test_incomplete_duplicate_and_empty_quests_are_rejected(self):
         data = self.valid()
-        data["quests"] = data["quests"][:3] + [{"id": "3", "jp": ""}]
+        data["quests"] = data["quests"][:2] + [{"id": "2", "jp": ""}]
         errors = validate_quests(data)
         self.assertTrue(any("غير مكتمل" in item for item in errors))
         self.assertTrue(any("مكررة" in item for item in errors))
