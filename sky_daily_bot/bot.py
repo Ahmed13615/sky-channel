@@ -61,11 +61,19 @@ def parse_quests(page,day):
  b=next((i for i in range(a+1,len(ls)) if ls[i].lower() in {"treasure candles","seasonal candles"}),None)
  if b is None: raise ValueError("نهاية قسم المهام غير واضحة")
  raw=[]
+ pending_number=False
  for x in ls[a+1:b]:
-  m=re.match(r"^\s*\d+\s*[.)]\s*(.+?)\s*$",x)
-  if m: raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",m.group(1).strip()))
-  elif re.fullmatch(r"\\d+\\s*[.)]",x) and len(raw)<4:
-   continue
+  m=re.match(r"^\\s*\\d+\\s*[.)]\\s*(.*?)\\s*$",x)
+  if m:
+   value=m.group(1).strip()
+   if value:
+    raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",value).strip())
+    pending_number=False
+   else:
+    pending_number=True
+  elif pending_number:
+   raw.append(re.sub(r"^\\[Button:\\s*|\\]$","",x).strip())
+   pending_number=False
  if len(raw)!=4: raise ValueError(f"المصدر أعاد {len(raw)} مهام فقط")
  out=[]
  for i,x in enumerate(raw,1):
