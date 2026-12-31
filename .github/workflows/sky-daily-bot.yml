@@ -46,6 +46,5 @@ jobs:
      env:
       TG_TOKEN: ${{ secrets.TG_TOKEN }}
       TG_CHANNEL: ${{ secrets.TG_CHANNEL || vars.TG_CHANNEL }}
-      CACHE_TTL_SECONDS: ${{ vars.CACHE_TTL_SECONDS || '21600' }}
       PYTHONPATH: .
      run: python publish.py
