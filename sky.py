@@ -526,16 +526,18 @@ def get_events() -> list[dict]:
         if en < st:
             en = en.replace(year=en.year + 1)
         out.append({"link": a.group(1), "title_jp": a.group(2).strip(), "start": st, "end": en})
-    # 9-bit may repeat an identical table row; drop exact duplicates only.
-    unique = {}
+    # A single 9-bit guide URL may be reused for recurring editions.
+    # Deduplicate the same occurrence, not every row sharing the guide URL.
+    occurrences = {}
     deduplicated = []
     for event in out:
-        previous = unique.get(event["link"])
+        identity = (event["link"], event["start"], event["end"])
+        previous = occurrences.get(identity)
         if previous is None:
-            unique[event["link"]] = event
+            occurrences[identity] = event
             deduplicated.append(event)
-        elif previous != event:
-            raise RuntimeError("تعارض بيانات حدث مكرر؛ أوقف النشر للمراجعة")
+        elif previous["title_jp"] != event["title_jp"]:
+            raise RuntimeError("تعارض اسم الحدث للتواريخ نفسها؛ أوقف النشر للمراجعة")
     out = deduplicated
     quality_errors = validate_events(out)
     if quality_errors:
@@ -1708,6 +1710,11 @@ def manual_slot_hour(slot: str | None) -> int | None:
     """Map an explicitly selected manual publication slot to its normal processing hour."""
     return {"tasks": 12, "events": 17, "news": 21}.get(slot) if slot else None
 
+
+def slot_enabled(slot: str, manual_slot: str | None) -> bool:
+    """Scheduled runs may process every slot; manual runs process only the selected one."""
+    return manual_slot is None or manual_slot == slot
+
 def scheduled_slot_hour(current_hour: int) -> int:
     """Keep the legacy slot marker while allowing scheduled publishing all day."""
     return 12
@@ -1749,7 +1756,7 @@ def main():
     if pre_reset and not args.dry_run:
         print("قبل ريست اللعبة (11:00 بغداد) — ننتظر التشغيل التالي", file=sys.stderr)
 
-    # مزامنة سجل الحد اليومي مع سجل المهام القديم إن كان منشور اليوم محفوظاً مسبقاً.
+    # مزامنة سجل منع التكرار مع سجل المهام القديم إن كان منشور اليوم محفوظاً مسبقاً.
     if already and "tasks" not in daily_posts(today_key):
         mark_daily_published(today_key, "tasks")
 
@@ -1763,7 +1770,8 @@ def main():
 
     # لا نجلب المهام والشظايا إلا إذا كان منشور المهام مسموحاً في هذا التشغيل.
     task_allowed = should_process_tasks(
-        publish_hour, already, pre_reset, can_publish_daily(today_key, "tasks")
+        publish_hour, already, pre_reset,
+        can_publish_daily(today_key, "tasks") and slot_enabled("tasks", args.manual_slot)
     )
     q = s = post = None
     missing = []
@@ -1794,12 +1802,12 @@ def main():
             print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
 
     if not task_allowed and not args.dry_run:
-        print("تجاوز منشور المهام: ليس موعده أو سبق نشره أو وصلنا للحد اليومي", file=sys.stderr)
+        print("تجاوز منشور المهام: النوع غير محدد للتشغيل اليدوي أو سبق نشره أو لم يحن ريست اللعبة", file=sys.stderr)
 
-    # قد تُرسل صورة توضيحية للشظية كرسالة مستقلة؛ تُحسب ضمن حد الرسائل اليومي.
+    # قد تُرسل صورة توضيحية واحدة مرافقة للمهام كرسالة مستقلة.
 
-    # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
-    evs = [] if args.no_events else active_events(get_events())
+    # الأحداث تُفحص في التشغيل المجدول، أو فقط عند اختيارها في التشغيل اليدوي.
+    evs = [] if args.no_events or not slot_enabled("events", args.manual_slot) else active_events(get_events())
     ev_post = ""
     if evs:
         try:
@@ -1808,8 +1816,8 @@ def main():
             print("تأجيل منشور الأحداث بسبب الترجمة:", e, file=sys.stderr)
             evs = []
 
-    # الأخبار تُنشر في موعدها الليلي فقط.
-    news = [] if args.no_news else get_news(limit=1)
+    # الأخبار تُفحص في التشغيل المجدول، أو فقط عند اختيارها في التشغيل اليدوي.
+    news = [] if args.no_news or not slot_enabled("news", args.manual_slot) else get_news(limit=1)
 
     if args.dry_run:
         if task_allowed:
@@ -1825,7 +1833,7 @@ def main():
         print("TG_TOKEN أو TG_CHANNEL غير مضبوط — ما نُشر", file=sys.stderr)
         sys.exit(1)
 
-    # منشور المهام والشظايا النصي؛ قد تتبعه صورة توضيحية مستقلة تُحسب ضمن الحد اليومي.
+    # منشور المهام والشظايا النصي؛ قد تتبعه صورة توضيحية مستقلة.
     if task_allowed:
         if u16(post) > 4096:
             print("نص المهام والشظايا يتجاوز حد تيليجرام؛ لم يُرسل.", file=sys.stderr)
@@ -1841,7 +1849,7 @@ def main():
             if can_publish_companion_photo(today_key):
                 collage_path = build_daily_quest_collage(q)
             else:
-                print("تُركت صورة المهام لتجنّب تجاوز حد الرسائل اليومي.", file=sys.stderr)
+                print("تُركت صورة المهام لعدم توفر إمكانية إرسال صورة مرافقة.", file=sys.stderr)
             if collage_path:
                 collage_caption = (
                     "🖼️ صور أدلة المهام اليومية، مرتبة حسب أرقام المهام في المنشور.\n"
@@ -1915,11 +1923,11 @@ def main():
             mark_daily_published(today_key, "events", r["result"]["message_id"])
             print("تأكد نشر الأحداث:", r["result"]["message_id"], file=sys.stderr)
         elif fresh:
-            print("تأجيل الأحداث: وصلنا إلى الحد اليومي البالغ ثلاثة منشورات.", file=sys.stderr)
+            print("تأجيل الأحداث: سبق نشر أحداث اليوم.", file=sys.stderr)
         else:
             print("الأحداث: ما في جديد", file=sys.stderr)
 
-    # المنشور الثالث: خبر واحد كحد أقصى في اليوم.
+    # الأخبار: خبر واحد كحد أقصى في التشغيل اليومي.
     if news:
         n = news[0]
         if can_publish_daily(today_key, "news"):
@@ -1935,7 +1943,7 @@ def main():
             mark_daily_published(today_key, "news", r["result"]["message_id"])
             print("تأكد نشر الخبر:", n["url"], r["result"]["message_id"], file=sys.stderr)
         else:
-            print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
+            print("تأجيل الخبر: سبق نشر خبر اليوم.", file=sys.stderr)
 
     published_today = daily_posts(today_key)
     print(f"إجمالي رسائل تيليجرام المؤكدة اليوم: {daily_message_count(today_key)} (أنواع المنشورات المسجلة: {len(published_today)})", file=sys.stderr)

@@ -61,7 +61,7 @@ def validate_events(events: object) -> list[str]:
     errors: list[str] = []
     if not isinstance(events, list):
         return ["قائمة الأحداث ليست قائمة"]
-    seen: set[str] = set()
+    seen: set[tuple[str, datetime, datetime]] = set()
     for index, event in enumerate(events):
         label = f"الحدث {index + 1}"
         if not isinstance(event, dict):
@@ -72,10 +72,6 @@ def validate_events(events: object) -> list[str]:
         link = event.get("link")
         if not _trusted_9bit_url(link):
             errors.append(f"{label}: رابط المصدر غير موثوق")
-        elif link in seen:
-            errors.append(f"{label}: رابط مكرر")
-        elif isinstance(link, str):
-            seen.add(link)
         start, end = event.get("start"), event.get("end")
         if not isinstance(start, datetime) or not isinstance(end, datetime):
             errors.append(f"{label}: التاريخان غير صالحين")
@@ -83,6 +79,14 @@ def validate_events(events: object) -> list[str]:
             errors.append(f"{label}: يجب أن يتضمّن التاريخان المنطقة الزمنية")
         elif end < start:
             errors.append(f"{label}: تاريخ النهاية يسبق البداية")
+        elif isinstance(link, str):
+            # The same guide URL can legitimately represent recurring dates.
+            # Only an identical occurrence is a duplicate.
+            identity = (link, start, end)
+            if identity in seen:
+                errors.append(f"{label}: تكرار الحدث بالتواريخ نفسها")
+            else:
+                seen.add(identity)
     return errors
 
 

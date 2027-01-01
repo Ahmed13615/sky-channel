@@ -60,14 +60,12 @@ def validate_daily_state(data, errors: list[str], warnings: list[str]) -> None:
         pass
     expected = len(published) + len(extra) if isinstance(published, list) and isinstance(extra, list) else None
     count = data.get("message_count", expected)
-    if type(count) is not int or count < 0 or count > 3:
-        errors.append("daily_posts.json: message_count يجب أن يكون بين 0 و3")
+    if type(count) is not int or count < 0:
+        errors.append("daily_posts.json: message_count يجب أن يكون عدداً صحيحاً غير سالب")
     elif expected is not None and count != expected:
         warnings.append(
             f"daily_posts.json: message_count={count} بينما السجلات الظاهرة تعدّ {expected}; راجع التوافق يدوياً"
         )
-    if isinstance(published, list) and len(published) > 3:
-        errors.append("daily_posts.json: تجاوز حد أنواع المنشورات اليومية")
 
 
 def validate_news_state(data, errors: list[str]) -> None:
