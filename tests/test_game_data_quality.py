@@ -48,8 +48,21 @@ class EventQualityTests(unittest.TestCase):
         self.assertTrue(any("غير موثوق" in item for item in errors))
         self.assertTrue(any("يسبق" in item for item in errors))
 
-    def test_rejects_duplicate_event_links(self):
-        self.assertTrue(any("مكرر" in item for item in validate_events([self.event(), self.event()])))
+    def test_rejects_duplicate_event_occurrences(self):
+        self.assertTrue(any("تكرار الحدث" in item for item in validate_events([self.event(), self.event()])))
+
+    def test_allows_same_guide_link_for_different_occurrences(self):
+        first = self.event()
+        second = self.event()
+        second["start"] += timedelta(days=30)
+        second["end"] += timedelta(days=30)
+        self.assertEqual(validate_events([first, second]), [])
+
+    def test_rejects_conflicting_titles_for_same_occurrence(self):
+        first = self.event()
+        second = self.event()
+        second["title_jp"] = "別のイベント名"
+        self.assertTrue(any("تكرار الحدث" in item for item in validate_events([first, second])))
 
 
 class ShardQualityTests(unittest.TestCase):
