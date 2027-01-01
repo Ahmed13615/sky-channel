@@ -1430,17 +1430,17 @@ def _telegram_send_with_retry(sender, *args) -> dict:
 
 def clean_publication_text(value: str) -> str:
     """Remove source attributions and external URLs from all public Telegram text."""
-    value = re.sub(r"https?://\\S+", "", str(value or ""), flags=re.I)
+    value = re.sub(r"https?://\S+", "", str(value or ""), flags=re.I)
     kept = []
     source_line = re.compile(
-        r"^\\s*(?:المصدر|مصدر الخبر|المراجع|source|sources|via)\\s*[:：-].*$",
+        r"^\s*(?:المصدر|مصدر الخبر|المراجع|source|sources|via)\s*[:：-].*$",
         flags=re.I,
     )
     for line in value.splitlines():
         if source_line.match(line):
             continue
         kept.append(line.rstrip())
-    return re.sub(r"\\n{3,}", "\\n\\n", "\\n".join(kept)).strip()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 
 
 def tg_send(text: str, token: str, chat: str) -> dict:
