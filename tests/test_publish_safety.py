@@ -58,7 +58,7 @@ class StatePersistenceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "معرّفات الرسائل اليومية"):
                 sky.mark_daily_published("2026-12-30", "events", 42)
 
-    def test_mark_daily_published_never_exceeds_daily_limit(self):
+    def test_mark_daily_published_allows_more_than_three_distinct_posts(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "daily.json"
             sky.DAILY_STATE = path
@@ -67,8 +67,9 @@ class StatePersistenceTests(unittest.TestCase):
                 "published": ["tasks", "events", "news"],
                 "message_ids": {}
             }), encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "تم بلوغ الحد اليومي"):
-                sky.mark_daily_published("2026-12-30", "extra", 43)
+            sky.mark_daily_published("2026-12-30", "extra", 43)
+            self.assertEqual(sky.daily_message_count("2026-12-30"), 4)
+            self.assertIn("extra", sky.daily_posts("2026-12-30"))
 
 
 class TelegramDeliveryTests(unittest.TestCase):
