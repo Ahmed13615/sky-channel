@@ -599,39 +599,32 @@ def save_state(path: Path, data: dict) -> None:
 
 # ---------- daily publication limit ----------
 DAILY_STATE = BASE / "state" / "daily_posts.json"
-MAX_DAILY_POSTS = 3
-
-
 def daily_posts(day: str) -> list[str]:
     state = load_state(DAILY_STATE)
     if state.get("day") != day:
         return []
-    published = state_string_list(state, "published", DAILY_STATE)
-    if len(published) > MAX_DAILY_POSTS:
-        raise RuntimeError("سجل المنشورات اليومية غير صالح؛ أوقف النشر لمنع التكرار.")
-    return published
+    return state_string_list(state, "published", DAILY_STATE)
 
 
 def daily_message_count(day: str) -> int:
-    """Count confirmed Telegram messages, including optional shard photos."""
+    """Count confirmed Telegram messages for diagnostics; there is no daily cap."""
     state = load_state(DAILY_STATE)
     if state.get("day") != day:
         return 0
     published = state_string_list(state, "published", DAILY_STATE)
     count = state.get("message_count", len(published))
-    if type(count) is not int or count < len(published) or count > MAX_DAILY_POSTS:
-        raise RuntimeError("عداد رسائل اليوم غير صالح؛ أوقف النشر لمنع تجاوز الحد.")
+    if type(count) is not int or count < len(published):
+        raise RuntimeError("عداد رسائل اليوم غير صالح؛ أوقف النشر.")
     return count
 
 
 def can_publish_daily(day: str, slot: str) -> bool:
-    published = daily_posts(day)
-    return slot not in published and daily_message_count(day) < MAX_DAILY_POSTS
+    return slot not in daily_posts(day)
 
 
 def can_publish_companion_photo(day: str) -> bool:
-    """Reserve one of the three daily message slots for the post and its photo."""
-    return daily_message_count(day) < MAX_DAILY_POSTS - 1
+    """Companion photos are not restricted by a daily message quota."""
+    return True
 
 
 def mark_daily_published(
@@ -665,8 +658,6 @@ def mark_daily_published(
     add_slot = slot not in published
     add_extra = extra_message_id is not None and str(extra_message_id) not in extra_ids
     needed = int(add_slot) + int(add_extra)
-    if message_count + needed > MAX_DAILY_POSTS:
-        raise RuntimeError("تم بلوغ الحد اليومي؛ لم يُسجّل منشور إضافي.")
     if add_slot:
         published.append(slot)
     if message_id is not None:
@@ -1322,8 +1313,8 @@ def tg_message_ok(response: dict) -> bool:
     return bool(response.get("ok")) and isinstance(result, dict) and bool(result.get("message_id"))
 
 
-def tg_send(text: str, token: str, chat: str) -> dict:
-    """Send plain text and normalize Telegram HTTP error responses."""
+def _tg_send_once(text: str, token: str, chat: str) -> dict:
+    """Send plain text once and normalize Telegram HTTP error responses."""
     if u16(text) > 4096:
         raise ValueError("نص الرسالة يتجاوز حد تيليجرام البالغ 4096 وحدة UTF-16")
     data = urllib.parse.urlencode({
@@ -1353,8 +1344,8 @@ def tg_send(text: str, token: str, chat: str) -> dict:
     return result
 
 
-def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
-    """Send a source-hosted shard guide image as a separate Telegram photo."""
+def _tg_send_photo_once(photo_url: str, caption: str, token: str, chat: str) -> dict:
+    """Send a source-hosted shard guide image once."""
     data = urllib.parse.urlencode({
         "chat_id": chat,
         "photo": photo_url,
@@ -1381,6 +1372,60 @@ def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
         raise RuntimeError("استجابة تيليجرام للصورة غير متوقعة")
     return result
 
+
+
+MAX_TELEGRAM_ATTEMPTS = 5
+MAX_TELEGRAM_RETRY_WAIT = 60.0
+
+
+def _telegram_retry_delay(response: dict, attempt: int) -> float:
+    parameters = response.get("parameters") if isinstance(response, dict) else None
+    retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
+    if isinstance(retry_after, (int, float)) and retry_after >= 0:
+        return min(float(retry_after), MAX_TELEGRAM_RETRY_WAIT)
+    return min(2 ** (attempt - 1), 16)
+
+
+def _telegram_send_with_retry(sender, *args) -> dict:
+    """Retry transient Telegram failures up to five total attempts."""
+    last_error = None
+    waited = 0.0
+    for attempt in range(1, MAX_TELEGRAM_ATTEMPTS + 1):
+        try:
+            response = sender(*args)
+            if tg_message_ok(response):
+                return response
+            code = response.get("error_code") if isinstance(response, dict) else None
+            retryable = code == 429 or (isinstance(code, int) and 500 <= code <= 599)
+            if not retryable or attempt == MAX_TELEGRAM_ATTEMPTS:
+                return response
+            last_error = response.get("description", f"Telegram error {code}")
+            delay = _telegram_retry_delay(response, attempt)
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as exc:
+            last_error = str(exc)
+            if attempt == MAX_TELEGRAM_ATTEMPTS:
+                raise RuntimeError(f"فشل الإرسال بعد {attempt} محاولات: {last_error}") from exc
+            delay = min(2 ** (attempt - 1), 16)
+        remaining = MAX_TELEGRAM_RETRY_WAIT - waited
+        if remaining <= 0:
+            break
+        delay = min(delay, remaining)
+        if delay > 0:
+            time.sleep(delay)
+            waited += delay
+    raise RuntimeError(f"فشل الإرسال بعد {MAX_TELEGRAM_ATTEMPTS} محاولات: {last_error}")
+
+
+def tg_send(text: str, token: str, chat: str) -> dict:
+    return _telegram_send_with_retry(_tg_send_once, text, token, chat)
+
+
+def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
+    return _telegram_send_with_retry(_tg_send_photo_once, photo_url, caption, token, chat)
+
+
+def tg_send_photo_file(photo_path: str, caption: str, token: str, chat: str) -> dict:
+    return _telegram_send_with_retry(_tg_send_photo_file_once, photo_path, caption, token, chat)
 
 
 class _DailyGuideImageParser(HTMLParser):
@@ -1582,8 +1627,8 @@ def build_daily_quest_collage(q: dict) -> str | None:
     return temp_path
 
 
-def tg_send_photo_file(photo_path: str, caption: str, token: str, chat: str) -> dict:
-    """Upload a locally composed quest collage to Telegram as one companion message."""
+def _tg_send_photo_file_once(photo_path: str, caption: str, token: str, chat: str) -> dict:
+    """Upload a locally composed quest collage once."""
     boundary = "----SkyChannel" + os.urandom(12).hex()
     with open(photo_path, "rb") as photo:
         photo_bytes = photo.read()
@@ -1652,12 +1697,16 @@ def manual_slot_hour(slot: str | None) -> int | None:
     """Map an explicitly selected manual publication slot to its normal processing hour."""
     return {"tasks": 12, "events": 17, "news": 21}.get(slot) if slot else None
 
+def scheduled_slot_hour(current_hour: int) -> int:
+    """Keep the legacy slot marker while allowing scheduled publishing all day."""
+    return 12
+
 
 def should_process_tasks(
     publish_hour: int, already: bool, pre_reset: bool, daily_allowed: bool
 ) -> bool:
     """Only fetch task and shard sources when the task slot can actually publish."""
-    return (publish_hour == 12 and not already and not pre_reset and daily_allowed)
+    return (not already and not pre_reset and daily_allowed)
 
 
 def main():
@@ -1678,7 +1727,7 @@ def main():
     # أضف اسم القناة في GitHub Secrets باسم TG_CHANNEL؛ الافتراضي قناة العربي سكاي
     channel = os.environ.get("TG_CHANNEL", "@srjd6_68").strip()
 
-    # حد موحّد: ثلاثة منشورات كحد أقصى في يوم بغداد، حتى مع تشغيل كرونات الاحتياط.
+    # منع التكرار يومياً لكل نوع منشور، من دون سقف لعدد الرسائل.
     today_key = datetime.now(MECCA).strftime("%Y-%m-%d")
     already = (not args.force) and load_state(PUB_STATE).get("day") == today_key
     if already and not args.dry_run:
@@ -1695,7 +1744,9 @@ def main():
 
     publish_hour = manual_slot_hour(args.manual_slot)
     if publish_hour is None:
-        publish_hour = datetime.now(MECCA).hour
+        publish_hour = scheduled_slot_hour(datetime.now(MECCA).hour)
+        if publish_hour is not None and not args.dry_run:
+            print(f"تشغيل مجدول ضمن نافذة الاستدراك للمنشور: {publish_hour}:00 بغداد", file=sys.stderr)
     elif not args.dry_run:
         print(f"تشغيل يدوي للمنشور: {args.manual_slot}", file=sys.stderr)
 
@@ -1733,7 +1784,7 @@ def main():
     # قد تُرسل صورة توضيحية للشظية كرسالة مستقلة؛ تُحسب ضمن حد الرسائل اليومي.
 
     # الأحداث تُنشر في موعدها المسائي فقط، وليس مع منشور الظهر أو الأخبار.
-    evs = [] if args.no_events or publish_hour != 17 else active_events(get_events())
+    evs = [] if args.no_events else active_events(get_events())
     ev_post = ""
     if evs:
         try:
@@ -1743,7 +1794,7 @@ def main():
             evs = []
 
     # الأخبار تُنشر في موعدها الليلي فقط.
-    news = [] if args.no_news or publish_hour != 21 else get_news(limit=1)
+    news = [] if args.no_news else get_news(limit=1)
 
     if args.dry_run:
         if task_allowed:
@@ -1752,7 +1803,7 @@ def main():
             print("\n=== منشور الأحداث (1 منشور) ===\n" + ev_post)
         for n in news[:1]:
             print("\n=== منشور الخبر (1 منشور) ===\n" + build_news_post(n))
-        print(f"\nالحد اليومي: {MAX_DAILY_POSTS} منشورات؛ المنشورات المرشحة لا تتجاوز ثلاثة.")
+        print("\nلا يوجد حد يومي لعدد الرسائل؛ يُمنع تكرار نوع المنشور نفسه فقط.")
         return
 
     if not (token and channel):
@@ -1872,7 +1923,7 @@ def main():
             print("تأجيل الخبر: وصلنا إلى الحد اليومي أو سبق نشر خبر اليوم.", file=sys.stderr)
 
     published_today = daily_posts(today_key)
-    print(f"إجمالي رسائل تيليجرام المؤكدة: {daily_message_count(today_key)}/{MAX_DAILY_POSTS} (أنواع المنشورات: {len(published_today)})", file=sys.stderr)
+    print(f"إجمالي رسائل تيليجرام المؤكدة اليوم: {daily_message_count(today_key)} (أنواع المنشورات المسجلة: {len(published_today)})", file=sys.stderr)
 
 
 
