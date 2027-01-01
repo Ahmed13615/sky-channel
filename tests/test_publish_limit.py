@@ -111,6 +111,22 @@ class DailyPublicationLimitTests(unittest.TestCase):
         self.assertIsNone(sky.manual_slot_hour(None))
         self.assertIsNone(sky.manual_slot_hour(""))
 
+    def test_scheduled_slot_catches_up_within_each_publication_window(self):
+        for hour in range(12, 17):
+            with self.subTest(hour=hour):
+                self.assertEqual(sky.scheduled_slot_hour(hour), 12)
+        for hour in range(17, 21):
+            with self.subTest(hour=hour):
+                self.assertEqual(sky.scheduled_slot_hour(hour), 17)
+        for hour in range(21, 24):
+            with self.subTest(hour=hour):
+                self.assertEqual(sky.scheduled_slot_hour(hour), 21)
+
+    def test_scheduled_slot_is_inactive_outside_publication_windows(self):
+        for hour in list(range(0, 12)):
+            with self.subTest(hour=hour):
+                self.assertIsNone(sky.scheduled_slot_hour(hour))
+
     def test_task_sources_are_only_needed_in_task_publication_slot(self):
         self.assertTrue(sky.should_process_tasks(12, False, False, True))
         self.assertFalse(sky.should_process_tasks(17, False, False, True))
