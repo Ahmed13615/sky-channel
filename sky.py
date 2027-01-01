@@ -526,16 +526,18 @@ def get_events() -> list[dict]:
         if en < st:
             en = en.replace(year=en.year + 1)
         out.append({"link": a.group(1), "title_jp": a.group(2).strip(), "start": st, "end": en})
-    # 9-bit may repeat an identical table row; drop exact duplicates only.
-    unique = {}
+    # A single 9-bit guide URL may be reused for recurring editions.
+    # Deduplicate the same occurrence, not every row sharing the guide URL.
+    occurrences = {}
     deduplicated = []
     for event in out:
-        previous = unique.get(event["link"])
+        identity = (event["link"], event["start"], event["end"])
+        previous = occurrences.get(identity)
         if previous is None:
-            unique[event["link"]] = event
+            occurrences[identity] = event
             deduplicated.append(event)
-        elif previous != event:
-            raise RuntimeError("تعارض بيانات حدث مكرر؛ أوقف النشر للمراجعة")
+        elif previous["title_jp"] != event["title_jp"]:
+            raise RuntimeError("تعارض اسم الحدث للتواريخ نفسها؛ أوقف النشر للمراجعة")
     out = deduplicated
     quality_errors = validate_events(out)
     if quality_errors:
