@@ -70,7 +70,7 @@ class RepositoryAuditTests(unittest.TestCase):
         self.write_valid_fixture()
         self.write_json("state/daily_posts.json", {
             "day": "2026-12-31", "published": ["unknown"],
-            "message_ids": {}, "message_count": 9,
+            "message_ids": {}, "message_count": -1,
         })
         result = ops_health.audit(self.root)
         self.assertFalse(result["ok"])
