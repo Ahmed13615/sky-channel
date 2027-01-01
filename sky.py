@@ -1652,6 +1652,20 @@ def manual_slot_hour(slot: str | None) -> int | None:
     """Map an explicitly selected manual publication slot to its normal processing hour."""
     return {"tasks": 12, "events": 17, "news": 21}.get(slot) if slot else None
 
+def scheduled_slot_hour(current_hour: int) -> int | None:
+    """Return the due publication slot, allowing delayed scheduled runs to catch up.
+
+    Tasks remain eligible from noon until the events slot; events remain eligible
+    until the news slot; news remains eligible until midnight (Baghdad time).
+    """
+    if 12 <= current_hour < 17:
+        return 12
+    if 17 <= current_hour < 21:
+        return 17
+    if 21 <= current_hour < 24:
+        return 21
+    return None
+
 
 def should_process_tasks(
     publish_hour: int, already: bool, pre_reset: bool, daily_allowed: bool
@@ -1695,7 +1709,9 @@ def main():
 
     publish_hour = manual_slot_hour(args.manual_slot)
     if publish_hour is None:
-        publish_hour = datetime.now(MECCA).hour
+        publish_hour = scheduled_slot_hour(datetime.now(MECCA).hour)
+        if publish_hour is not None and not args.dry_run:
+            print(f"تشغيل مجدول ضمن نافذة الاستدراك للمنشور: {publish_hour}:00 بغداد", file=sys.stderr)
     elif not args.dry_run:
         print(f"تشغيل يدوي للمنشور: {args.manual_slot}", file=sys.stderr)
 
