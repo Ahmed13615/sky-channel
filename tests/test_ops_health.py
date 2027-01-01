@@ -54,6 +54,18 @@ class RepositoryAuditTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(any("مكررة" in item for item in result["errors"]))
 
+    def test_unlimited_daily_count_is_accepted_when_slots_are_valid(self):
+        self.write_valid_fixture()
+        self.write_json("state/daily_posts.json", {
+            "day": "2026-12-31",
+            "published": ["tasks", "events", "news"],
+            "message_ids": {"tasks": "1", "events": "2", "news": "3"},
+            "message_count": 9,
+            "extra_message_ids": ["4", "5", "6", "7", "8", "9"],
+        })
+        result = ops_health.audit(self.root)
+        self.assertTrue(result["ok"], result["errors"])
+
     def test_unknown_slot_and_invalid_daily_count_are_rejected(self):
         self.write_valid_fixture()
         self.write_json("state/daily_posts.json", {
