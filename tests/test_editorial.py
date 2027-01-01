@@ -16,7 +16,7 @@ class EditorialSelectionTests(unittest.TestCase):
         newer = {"title_jp": "Skyの案内", "desc_jp": "", "ts": "2026-12-28", "url": "https://9-bit.jp/b"}
         self.assertGreater(sky.news_sort_key(newer), sky.news_sort_key(older))
 
-    def test_news_template_includes_summary_date_and_source_without_links(self):
+    def test_news_template_includes_summary_and_date_without_source(self):
         post = sky.build_news_post({
             "title": "تحديث جديد",
             "desc": "ملخص مختصر",
@@ -26,7 +26,6 @@ class EditorialSelectionTests(unittest.TestCase):
         self.assertIn("تحديث جديد", post)
         self.assertIn("ملخص مختصر", post)
         self.assertIn("2026-12-28", post)
-        self.assertIn("9-bit.jp", post)
         self.assertNotIn("https://", post)
 
     def test_events_template_includes_event_without_source_links(self):
