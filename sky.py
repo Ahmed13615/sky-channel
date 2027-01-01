@@ -526,6 +526,17 @@ def get_events() -> list[dict]:
         if en < st:
             en = en.replace(year=en.year + 1)
         out.append({"link": a.group(1), "title_jp": a.group(2).strip(), "start": st, "end": en})
+    # 9-bit may repeat an identical table row; drop exact duplicates only.
+    unique = {}
+    deduplicated = []
+    for event in out:
+        previous = unique.get(event["link"])
+        if previous is None:
+            unique[event["link"]] = event
+            deduplicated.append(event)
+        elif previous != event:
+            raise RuntimeError("تعارض بيانات حدث مكرر؛ أوقف النشر للمراجعة")
+    out = deduplicated
     quality_errors = validate_events(out)
     if quality_errors:
         raise RuntimeError("بيانات الأحداث غير صالحة: " + "؛ ".join(quality_errors))
@@ -1773,7 +1784,11 @@ def main():
 
         post, missing = build_post(q, s)
         if missing:
-            print(f"⚠️ تعذّرت ترجمة {len(missing)} مهمة أو أكثر؛ ستظهر عبارة «تعذّرت الترجمة» دون نص ياباني أو رابط.", file=sys.stderr)
+            print(
+                f"⚠️ تعذّرت ترجمة {len(missing)} مهمة؛ أوقف النشر حتى لا تصل معلومة ناقصة إلى القناة.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         print(post)
         if missing:
             print("\n--- ترجمة ناقصة:", missing, file=sys.stderr)
