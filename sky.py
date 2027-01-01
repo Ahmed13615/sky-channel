@@ -1140,15 +1140,14 @@ def news_sort_key(item: dict) -> tuple[int, float, str]:
 
 
 def build_news_post(n: dict) -> str:
-    # قالب ثابت بلا روابط خارجية: عنوان، ملخص، تاريخ واسم المصدر فقط.
+    # قالب عام بلا روابط أو إسناد للمصدر.
     parts = ["📰 ⫷ أخبار وتحديثات سكاي ⫸", LINE, "",
              f"📌 {n['title']}", ""]
     if n.get("desc"):
         parts += ["📝 ملخص الخبر:", n["desc"], ""]
     if n.get("ts"):
         parts += [f"📅 تاريخ النشر/التحديث: {n['ts'][:10]}"]
-    parts += [f"🌐 المصدر: {n.get('source', '9-bit.jp')}",
-              "", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
+    parts += ["", LINE, "تابعوا العربي سكاي لكل جديد في عالم Sky."]
     return "\n".join(parts).strip()
 
 
@@ -1429,16 +1428,31 @@ def _telegram_send_with_retry(sender, *args) -> dict:
     raise RuntimeError(f"فشل الإرسال بعد {MAX_TELEGRAM_ATTEMPTS} محاولات: {last_error}")
 
 
+def clean_publication_text(value: str) -> str:
+    """Remove source attributions and external URLs from all public Telegram text."""
+    value = re.sub(r"https?://\S+", "", str(value or ""), flags=re.I)
+    kept = []
+    source_line = re.compile(
+        r"^\s*(?:المصدر|مصدر الخبر|المراجع|source|sources|via)\s*[:：-].*$",
+        flags=re.I,
+    )
+    for line in value.splitlines():
+        if source_line.match(line):
+            continue
+        kept.append(line.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def tg_send(text: str, token: str, chat: str) -> dict:
-    return _telegram_send_with_retry(_tg_send_once, text, token, chat)
+    return _telegram_send_with_retry(_tg_send_once, clean_publication_text(text), token, chat)
 
 
 def tg_send_photo(photo_url: str, caption: str, token: str, chat: str) -> dict:
-    return _telegram_send_with_retry(_tg_send_photo_once, photo_url, caption, token, chat)
+    return _telegram_send_with_retry(_tg_send_photo_once, photo_url, clean_publication_text(caption), token, chat)
 
 
 def tg_send_photo_file(photo_path: str, caption: str, token: str, chat: str) -> dict:
-    return _telegram_send_with_retry(_tg_send_photo_file_once, photo_path, caption, token, chat)
+    return _telegram_send_with_retry(_tg_send_photo_file_once, photo_path, clean_publication_text(caption), token, chat)
 
 
 class _DailyGuideImageParser(HTMLParser):
