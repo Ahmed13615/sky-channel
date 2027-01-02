@@ -1279,7 +1279,7 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
              f"🌍 العالم الأساسي في دليل اليوم: {realm}", LINE, ""]
     for i, t in enumerate(tasks):
         loc_jp = q["quests"][i].get("location_jp")
-        loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "يُنجز في أي مكان إذا كانت المهمة اجتماعية")
+        loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "غير محدد في المصدر")
         parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}",
                   f"📍 الموقع: {loc}"]
         if t.get("details"):
