@@ -319,6 +319,23 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
                 continue
             if force or (len(q["quests"]) == 4 and same_day_jst(q.get("start"))):
                 q = enrich_quest_locations(q)
+                # Do not publish a task with an unknown location. A location may
+                # come from the linked 9-bit guide or an explicit curated mapping
+                # in translate_quest (for genuinely location-independent tasks).
+                location_errors = []
+                for quest in q["quests"]:
+                    if quest.get("location_jp"):
+                        continue
+                    translated = translate_quest(quest.get("jp", ""))
+                    if not translated.get("location"):
+                        location_errors.append(quest.get("id", "؟"))
+                if location_errors:
+                    print(
+                        f"بيانات مواقع المهام غير مكتملة في {url}؛ "
+                        f"المهام المرفوضة: {', '.join(location_errors)}",
+                        file=sys.stderr,
+                    )
+                    continue
                 return q, url
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
         if time.time() >= deadline:
