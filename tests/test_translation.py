@@ -107,6 +107,18 @@ class TranslationGlossaryTests(unittest.TestCase):
                 self.assertNotIn(japanese, protected)
                 self.assertFalse(translation.contains_japanese(arabic))
 
+    def test_current_social_daily_quest_phrases_are_curated(self):
+        cases = {
+            "５人の異なるプレイヤーに呼びかける": "نادِ خمسة لاعبين مختلفين",
+            "他のプレイヤーと感情表現を使う": "استخدم تعبيراً حركياً مع لاعب آخر",
+        }
+        for japanese, arabic in cases.items():
+            with self.subTest(japanese=japanese):
+                protected, replacements = translation._protect_terms(japanese)
+                self.assertEqual(list(replacements.values()), [arabic])
+                self.assertNotIn(japanese, protected)
+                self.assertFalse(translation.contains_japanese(arabic))
+
     def test_recurring_daily_quest_glossary(self):
         cases = {
             "草原で光をつかまえる": "اجمع الضوء في مرج ضوء النهار",

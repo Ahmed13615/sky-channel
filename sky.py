@@ -473,7 +473,11 @@ def translate_quest(jp: str) -> dict:
             # These quest titles explicitly identify their area on 9-bit.
             "雨林で虹のキャンドルを見つける": "الغابة المخفية",
             "雨林を訪れしばしの間若木を愛でる": "الغابة المخفية",
-            # These quests are not tied to one fixed realm.
+            # Social quests can be completed in any realm.
+            "５人の異なるプレイヤーに呼びかける": "أي مكان",
+            "他のプレイヤーと感情表現を使う": "أي مكان",
+            "プレイヤーに手を振る": "أي مكان",
+            "新たな知り合いを作る": "أي مكان",
             "フレンドとハグをする": "أي مكان",
             "蝕む闇を10個溶かす": "أي منطقة",
         }
