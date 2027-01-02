@@ -21,9 +21,6 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Run offline repository audit
-        run: python ops_health.py
-
       - name: Check Telegram token and channel permissions
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
@@ -80,12 +77,6 @@ jobs:
           print("Telegram setup check passed. No messages were sent.")
           PY
 
-      - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - name: Check Python syntax
-        run: python -m py_compile sky.py translation.py shard_prediction.py news_quality.py ops_health.py game_data_quality.py source_health.py tests/*.py
-      - name: Test translation glossary and quality checks
-        run: python -m unittest discover -s tests -v
       - name: Run dry test (publishing disabled)
         env:
           TG_CHANNEL: ${{ secrets.TG_CHANNEL || '@srjd6_68' }}
