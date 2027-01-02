@@ -74,6 +74,50 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertIsNone(quests)
         self.assertEqual(source, "")
 
+    def test_get_quests_rejects_any_task_without_a_confirmed_location(self):
+        quests_data = {
+            "start": "00:00",
+            "quests": [
+                {"id": "1", "jp": "task one", "location_jp": "草原 > 鳥の巣"},
+                {"id": "2", "jp": "task two", "location_jp": "雨林 > 小川"},
+                {"id": "3", "jp": "task three", "location_jp": "峡谷 > 円形劇場"},
+                {"id": "4", "jp": "task four"},
+            ],
+        }
+        with patch("sky.hub_links", return_value=[]), patch(
+            "sky.fetch", return_value="<html>daily quests</html>"
+        ), patch("sky.parse_quests", return_value=quests_data), patch(
+            "sky.enrich_quest_locations", side_effect=lambda value: value
+        ), patch("sky.translate_quest", return_value={"text": "مهمة", "location": None}):
+            quests, source = sky.get_quests(wait=0, force=True)
+
+        self.assertIsNone(quests)
+        self.assertEqual(source, "")
+
+    def test_get_quests_accepts_explicit_location_independent_task(self):
+        quests_data = {
+            "start": "00:00",
+            "quests": [
+                {"id": "1", "jp": "task one", "location_jp": "草原 > 鳥の巣"},
+                {"id": "2", "jp": "task two", "location_jp": "雨林 > 小川"},
+                {"id": "3", "jp": "task three", "location_jp": "峡谷 > 円形劇場"},
+                {"id": "4", "jp": "フレンドとハグをする"},
+            ],
+        }
+        def translate(jp):
+            return {"text": "مهمة", "location": "أي مكان"} if jp == "フレンドとハグをする" else {
+                "text": "مهمة", "location": None
+            }
+        with patch("sky.hub_links", return_value=[]), patch(
+            "sky.fetch", return_value="<html>daily quests</html>"
+        ), patch("sky.parse_quests", return_value=quests_data), patch(
+            "sky.enrich_quest_locations", side_effect=lambda value: value
+        ), patch("sky.translate_quest", side_effect=translate):
+            quests, source = sky.get_quests(wait=0, force=True)
+
+        self.assertIs(quests, quests_data)
+        self.assertEqual(source, sky.QUEST_URL)
+
     def test_post_does_not_replace_missing_location_with_general_realm(self):
         q = {
             "realm_jp": "草原",
