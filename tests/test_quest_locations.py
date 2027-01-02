@@ -94,17 +94,45 @@ class DailyQuestLocationTests(unittest.TestCase):
         self.assertIn("الموقع: المرج > عش الطيور", post)
         self.assertIn("الموقع: غير محدد في المصدر", post)
 
-    def test_post_mentions_quest_images_without_publishing_source_link(self):
+    def test_today_vault_quests_have_precise_locations_and_steps(self):
+        with patch("sky.tr", side_effect=[
+            "أشعل 20 شمعة",
+            "جمع الأضواء الأرجوانية",
+            "استحضار ذكريات الجد الحكيم مع قبو المعرفة",
+            "انحنِ لتحية لاعب",
+        ]):
+            quests = [
+                sky.translate_quest("20本のキャンドルに火を灯す"),
+                sky.translate_quest("紫色の光を集める"),
+                sky.translate_quest("祖たる賢者の記憶を呼び起こす"),
+                sky.translate_quest("プレイヤーにお辞儀をする"),
+            ]
+
+        self.assertEqual(quests[0]["location"], "أي مكان في المملكة")
+        self.assertEqual(quests[1]["location"], "قبو المعرفة > الأرشيف خلف الباب ذي اللاعبين")
+        self.assertIn("المنصة اليمنى", quests[1]["details"])
+        self.assertEqual(quests[2]["location"], "قبو المعرفة > الأرشيف خلف الباب ذي اللاعبين")
+        self.assertIn("الجد الحكيم", quests[2]["details"])
+        self.assertEqual(quests[3]["location"], "أي مكان في المملكة")
+
+    def test_post_template_shows_per_quest_locations_and_hides_unavailable_image_placeholder(self):
         q = {
-            "realm_jp": "草原",
+            "realm_jp": "書庫",
             "quests": [{"id": str(i), "jp": f"task {i}"} for i in range(4)],
         }
         shard = {"none": True}
-        translated = {"emoji": "🌟", "text": "مهمة تجريبية", "location": None}
+        translated = {
+            "emoji": "🌟", "text": "مهمة تجريبية",
+            "location": "قبو المعرفة > الأرشيف",
+            "details": "اتجه إلى الباب على يمين المدخل.",
+        }
         with patch("sky.translate_quest", return_value=translated):
             post, _ = sky.build_post(q, shard)
 
-        self.assertIn("صور المهام الموثوقة", post)
+        self.assertIn("العالم الأساسي في دليل اليوم: قبو المعرفة", post)
+        self.assertIn("الموقع: قبو المعرفة > الأرشيف", post)
+        self.assertIn("طريقة الوصول: اتجه إلى الباب على يمين المدخل.", post)
+        self.assertNotIn("صور المهام الموثوقة", post)
         self.assertNotIn(sky.DAILY_QUEST_GUIDE_URL, post)
         self.assertNotRegex(post, r"https?://")
 
