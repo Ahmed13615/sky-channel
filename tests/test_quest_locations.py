@@ -77,6 +77,7 @@ class DailyQuestLocationTests(unittest.TestCase):
     def test_get_quests_rejects_any_task_without_a_confirmed_location(self):
         quests_data = {
             "start": "00:00",
+            "end": "23:59",
             "quests": [
                 {"id": "1", "jp": "task one", "location_jp": "草原 > 鳥の巣"},
                 {"id": "2", "jp": "task two", "location_jp": "雨林 > 小川"},
@@ -97,6 +98,7 @@ class DailyQuestLocationTests(unittest.TestCase):
     def test_get_quests_accepts_explicit_location_independent_task(self):
         quests_data = {
             "start": "00:00",
+            "end": "23:59",
             "quests": [
                 {"id": "1", "jp": "task one", "location_jp": "草原 > 鳥の巣"},
                 {"id": "2", "jp": "task two", "location_jp": "雨林 > 小川"},
