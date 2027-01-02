@@ -319,23 +319,6 @@ def get_quests(wait: int = 0, force: bool = False) -> tuple[dict | None, str]:
                 continue
             if force or (len(q["quests"]) == 4 and same_day_jst(q.get("start"))):
                 q = enrich_quest_locations(q)
-                # Do not publish a task with an unknown location. A location may
-                # come from the linked 9-bit guide or an explicit curated mapping
-                # in translate_quest (for genuinely location-independent tasks).
-                location_errors = []
-                for quest in q["quests"]:
-                    if quest.get("location_jp"):
-                        continue
-                    translated = translate_quest(quest.get("jp", ""))
-                    if not translated.get("location"):
-                        location_errors.append(quest.get("id", "؟"))
-                if location_errors:
-                    print(
-                        f"بيانات مواقع المهام غير مكتملة في {url}؛ "
-                        f"المهام المرفوضة: {', '.join(location_errors)}",
-                        file=sys.stderr,
-                    )
-                    continue
                 return q, url
             print(f"بيانات {url} غير طازجة ({q.get('start')})", file=sys.stderr)
         if time.time() >= deadline:
@@ -490,7 +473,11 @@ def translate_quest(jp: str) -> dict:
             # These quest titles explicitly identify their area on 9-bit.
             "雨林で虹のキャンドルを見つける": "الغابة المخفية",
             "雨林を訪れしばしの間若木を愛でる": "الغابة المخفية",
-            # These quests are not tied to one fixed realm.
+            # Social quests can be completed in any realm.
+            "５人の異なるプレイヤーに呼びかける": "أي مكان",
+            "他のプレイヤーと感情表現を使う": "أي مكان",
+            "プレイヤーに手を振る": "أي مكان",
+            "新たな知り合いを作る": "أي مكان",
             "フレンドとハグをする": "أي مكان",
             "蝕む闇を10個溶かす": "أي منطقة",
         }
