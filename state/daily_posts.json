@@ -1,10 +1,12 @@
 {
  "day": "2027-01-02",
  "published": [
-  "news"
+  "news",
+  "tasks"
  ],
  "message_ids": {
-  "news": "161"
+  "news": "161",
+  "tasks": "162"
  },
- "message_count": 1
+ "message_count": 2
 }
