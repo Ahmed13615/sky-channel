@@ -121,6 +121,9 @@ SKY_TERMS = {
     "書庫で光をつかまえる": "اجمع الضوء في قبو المعرفة",
     "プレイヤーに手を振る": "لوّح للاعب",
     "通常キャンドル": "شموع عادية",
+    # Exact daily social quests verified against the live 9-bit daily list.
+    "５人の異なるプレイヤーに呼びかける": "نادِ خمسة لاعبين مختلفين",
+    "他のプレイヤーと感情表現を使う": "استخدم تعبيراً حركياً مع لاعب آخر",
     "音色の案内人": "مرشد الألحان",
     "星月夜の砂漠": "صحراء ليلة مرصعة بالنجوم",
     # Exact daily tasks: translate locally so a Google HTTP 429 cannot blank these tasks.
