@@ -461,7 +461,7 @@ def area_ar(jp: str | None) -> str:
 
 
 def translate_quest(jp: str) -> dict:
-    """ترجمة المهمة باستخدام قاموس Sky ثم محرك الترجمة الاحتياطي."""
+    """ترجمة المهمة وإرفاق الموقع أو خطواته عندما يكونان معروفين من دليل موثوق."""
     t = (jp or "").strip()
     ar = tr(t)
     if ar:
@@ -470,10 +470,8 @@ def translate_quest(jp: str) -> dict:
             "光のかけらを30個集める": "أي مكان",
             "楽園の島々で巨大なマンタに乗る": "جزر الملاذ",
             "楽園の島々に現れた汚染された間欠泉に向かう": "جزر الملاذ",
-            # These quest titles explicitly identify their area on 9-bit.
             "雨林で虹のキャンドルを見つける": "الغابة المخفية",
             "雨林を訪れしばしの間若木を愛でる": "الغابة المخفية",
-            # Social quests can be completed in any realm.
             "５人の異なるプレイヤーに呼びかける": "أي مكان",
             "他のプレイヤーと感情表現を使う": "أي مكان",
             "プレイヤーに手を振る": "أي مكان",
@@ -481,11 +479,35 @@ def translate_quest(jp: str) -> dict:
             "フレンドとハグをする": "أي مكان",
             "蝕む闇を10個溶かす": "أي منطقة",
         }
-        return {"emoji": "🌟", "text": ar, "location": known_locations.get(t),
-                "matched": True, "mt": True}
-    # لا نعرض النص الياباني أو روابط المصادر عند تعذّر الترجمة.
+        details = None
+        location = known_locations.get(t)
+
+        # 2027-01-02 daily quests: distinguish the quest realm from each
+        # task's actual location. These locations are stable game locations.
+        if ("紫色の光" in t or "紫の光" in t
+                or "الضوء البنفسجي" in ar or "الأضواء الأرجوانية" in ar):
+            location = "قبو المعرفة > الأرشيف خلف الباب ذي اللاعبين"
+            details = (
+                "من مدخل قبو المعرفة اتجه إلى المنصة اليمنى وافتح الباب مع لاعب آخر؛ "
+                "ستجد الضوء البنفسجي يدور داخل الأرشيف."
+            )
+        elif ("祖たる賢者" in t or "賢者の記憶" in t
+              or ("الجد" in ar and "الحكيم" in ar)):
+            location = "قبو المعرفة > الأرشيف خلف الباب ذي اللاعبين"
+            details = (
+                "من مدخل قبو المعرفة اتجه إلى المنصة اليمنى وافتح الباب مع لاعب آخر؛ "
+                "داخل الأرشيف أعد إحياء ذكرى الجد الحكيم على إحدى المنصات."
+            )
+        elif (("20" in ar and "شمعة" in ar and ("أشعل" in ar or "إشعال" in ar))
+              or "20本" in t):
+            location = "أي مكان في المملكة"
+        elif ("انحن" in ar and "لاعب" in ar) or ("プレイヤー" in t and "お辞儀" in t):
+            location = "أي مكان في المملكة"
+
+        return {"emoji": "🌟", "text": ar, "location": location,
+                "details": details, "matched": True, "mt": True}
     return {"emoji": "🌟", "text": "تعذّرت الترجمة", "location": None,
-            "matched": False, "unknown": t}
+            "details": None, "matched": False, "unknown": t}
 
 
 # ---------- machine translation ----------
@@ -1253,16 +1275,18 @@ def build_post(q: dict, s: dict) -> tuple[str, list[str]]:
     tasks = [translate_quest(x["jp"]) for x in q["quests"]]
     missing = [t.get("unknown") for t in tasks if t.get("unknown")]
 
-    parts = [f"✨🖤⫷ المهــــام اليــوميــــة في {realm} ⫸🖤✨", LINE, ""]
+    parts = ["✨🖤⫷ المهــــام اليــوميــــة ⫸🖤✨",
+             f"🌍 العالم الأساسي في دليل اليوم: {realm}", LINE, ""]
     for i, t in enumerate(tasks):
         loc_jp = q["quests"][i].get("location_jp")
-        loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "غير محدد في المصدر")
-        parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}", f"📍 الموقع: {loc}"]
+        loc = area_ar(loc_jp) if loc_jp else (t.get("location") or "يُنجز في أي مكان إذا كانت المهمة اجتماعية")
+        parts += [f"🌟 المهمة {QNUM[i]}", f"➤ {t['emoji']} {t['text']}",
+                  f"📍 الموقع: {loc}"]
+        if t.get("details"):
+            parts.append(f"🧭 طريقة الوصول: {t['details']}")
         parts.append("")
 
-    # The matching daily guide images are attached as one companion collage when available.
-    parts += ["📷 صور المهام الموثوقة تُرفق بصورة واحدة حسب أرقام المهام عند توفرها:", ""]
-
+    # لا نعرض وعداً بصورة مرافقة هنا؛ تُرسل الصورة فقط إذا طابقت الأدلة فعلياً.
     parts.append(LINE)
     if s.get("unknown"):
         parts += ["🖤⚫ ⫷ الشــــظايا اليــوم ⫸ ⚫🖤", LINE, "",
